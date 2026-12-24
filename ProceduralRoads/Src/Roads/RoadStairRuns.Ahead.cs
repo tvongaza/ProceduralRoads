@@ -300,7 +300,7 @@ public static partial class RoadStairRuns
             plan = job.Plan;
             read = job.Read;
             StairLayout.AddUnheld(job.Unheld);
-            Interlocked.Increment(ref Taken);
+            DevBuild.Count(ref Taken);
             return true;
         }
 
@@ -344,7 +344,7 @@ public static partial class RoadStairRuns
             plan = job.Plan;
             paid = job.Paid;
             StairLayout.AddUnheld(job.Unheld);
-            Interlocked.Increment(ref Taken);
+            DevBuild.Count(ref Taken);
             return true;
         }
 
@@ -413,8 +413,8 @@ public static partial class RoadStairRuns
                 LocationLevelling.PreparationMissedHere = false;
                 int before = StairLayout.LedgePrices;
                 // Search counters (log only): a rung or approach aim laid ahead on a spare worker.
-                StairLayout.SearchTier = "ahead";
-                StairLayout.SearchCause = job.LocationKey != null ? "A-ahead" : "R7-ahead";
+                DevBuild.Note(ref StairLayout.SearchTier, "ahead");
+                DevBuild.Note(ref StairLayout.SearchCause, job.LocationKey != null ? "A-ahead" : "R7-ahead");
                 StairPlan plan;
                 if (job.LocationKey != null)
                 {
@@ -429,7 +429,7 @@ public static partial class RoadStairRuns
                 job.Paid = StairLayout.LedgePrices != before;
                 job.Failed = LocationLevelling.PreparationMissedHere;
                 job.Plan = plan;
-                Interlocked.Increment(ref Laid);
+                DevBuild.Count(ref Laid);
             }
             catch (Exception)
             {

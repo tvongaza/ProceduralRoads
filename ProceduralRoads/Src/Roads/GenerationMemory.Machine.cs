@@ -21,12 +21,12 @@ internal static partial class GenerationMemory
         /// <summary>Where the last read came from, for the generation's memory line ("unread" when nothing could be read).</summary>
         internal static string Source { get; private set; } = "unread";
 
-        /// <summary>Available memory now, or null where it cannot be read; with <see cref="SimulatedMachineBytes"/> at most that
+        /// <summary>Available memory now, or null where it cannot be read; with <see cref="DevBuild.MachineBytes"/> at most that
         /// less what this process holds.</summary>
         internal static long? Available()
         {
             long? read = Read();
-            long machine = SimulatedMachineBytes;
+            long machine = DevBuild.MachineBytes;
             if (machine <= 0) return read;
             long? held = Held();
             if (held is not long h) return read;
@@ -52,7 +52,7 @@ internal static partial class GenerationMemory
             return read;
         }
 
-        /// <summary>This process's own memory, for <see cref="SimulatedMachineBytes"/>: Windows its private bytes (commit
+        /// <summary>This process's own memory, for <see cref="DevBuild.MachineBytes"/>: Windows its private bytes (commit
         /// charge); Linux its resident anonymous memory and swap (RssAnon + VmSwap, else VmRSS); macOS its physical footprint
         /// (what Activity Monitor shows). Process.PrivateMemorySize64 is not used off Windows: Mono reports reserved address
         /// space there, not memory held.</summary>

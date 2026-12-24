@@ -13,7 +13,7 @@ public sealed class RoadParallelTests
     [Fact]
     public void SpareAndTakeSpareAgreeForEveryWorkerStateAndShareOneDecision()
     {
-        int configured = RoadParallel.Configured;
+        int configured = DevBuild.IslandWorkers;
         int left = (int)Count("s_left").GetValue(null)!;
         int waiting = (int)Count("s_waiting").GetValue(null)!;
         int ahead = (int)Count("s_ahead").GetValue(null)!;
@@ -24,7 +24,7 @@ public sealed class RoadParallelTests
                     for (int waits = 0; waits <= 1; waits++)
                         for (int active = 0; active <= workers; active++)
                         {
-                            RoadParallel.Configured = workers;
+                            DevBuild.IslandWorkers = workers;
                             RoadParallel.Islands(islands);
                             Count("s_waiting").SetValue(null, waits);
                             Count("s_ahead").SetValue(null, active);
@@ -43,7 +43,7 @@ public sealed class RoadParallelTests
         }
         finally
         {
-            RoadParallel.Configured = configured;
+            DevBuild.IslandWorkers = configured;
             Count("s_left").SetValue(null, left);
             Count("s_waiting").SetValue(null, waiting);
             Count("s_ahead").SetValue(null, ahead);
@@ -71,10 +71,10 @@ public sealed class RoadParallelTests
     [Fact]
     public async System.Threading.Tasks.Task ABackgroundIslandTakesHalfTheWorkersOnThreadsBelowNormal()
     {
-        int configured = RoadParallel.Configured;
+        int configured = DevBuild.IslandWorkers;
         try
         {
-            RoadParallel.Configured = 5;
+            DevBuild.IslandWorkers = 5;
             var threads = RoadParallel.BeginBackground();
             Assert.Equal(2, OnBackground(() => RoadParallel.IslandWorkers));
             Assert.Equal(5, threads.MaximumConcurrencyLevel);
@@ -91,15 +91,15 @@ public sealed class RoadParallelTests
                 System.Threading.CancellationToken.None, System.Threading.Tasks.TaskCreationOptions.DenyChildAttach, threads);
             Assert.Equal(64, priorities.Count);
             Assert.All(priorities, p => Assert.Equal(System.Threading.ThreadPriority.BelowNormal, p));
-            RoadParallel.Configured = 1;
+            DevBuild.IslandWorkers = 1;
             Assert.Equal(1, OnBackground(() => RoadParallel.IslandWorkers));
             RoadParallel.EndBackground();
-            RoadParallel.Configured = 4;
+            DevBuild.IslandWorkers = 4;
             Assert.Equal(4, RoadParallel.IslandWorkers);
             Assert.Same(System.Threading.Tasks.TaskScheduler.Default, RoadParallel.Scheduler);
             Assert.Equal(System.Threading.ThreadPriority.Normal, RoadParallel.WorkerPriority);
         }
-        finally { RoadParallel.EndBackground(); RoadParallel.EndBudget(); RoadParallel.Configured = configured; }
+        finally { RoadParallel.EndBackground(); RoadParallel.EndBudget(); DevBuild.IslandWorkers = configured; }
     }
 
     /// <summary>The background budget fed a frame-time series. Samples with no background work set the
@@ -185,10 +185,10 @@ public sealed class RoadParallelTests
     [Fact]
     public async System.Threading.Tasks.Task BackgroundIslandsShareTheBudgetAndWaitWhileItIsPaused()
     {
-        int configured = RoadParallel.Configured;
+        int configured = DevBuild.IslandWorkers;
         try
         {
-            RoadParallel.Configured = 8;
+            DevBuild.IslandWorkers = 8;
             Assert.True(RoadParallel.AnotherIsland(0));
             Assert.True(RoadParallel.AnotherIsland(1));
             Assert.False(RoadParallel.AnotherIsland(2));
@@ -219,7 +219,7 @@ public sealed class RoadParallelTests
             RoadParallel.EndBackground();
             Assert.False(RoadParallel.Background);
         }
-        finally { RoadParallel.EndBackground(); RoadParallel.EndBudget(); RoadParallel.Configured = configured; }
+        finally { RoadParallel.EndBackground(); RoadParallel.EndBudget(); DevBuild.IslandWorkers = configured; }
     }
 
     /// <summary>The frames the plugin feeds (RoadParallel.Frame) reach no budget before the session's first background island
@@ -227,10 +227,10 @@ public sealed class RoadParallelTests
     [Fact]
     public void FramesReachTheBudgetOnlyWhileAStagedSessionHasOne()
     {
-        int configured = RoadParallel.Configured;
+        int configured = DevBuild.IslandWorkers;
         try
         {
-            RoadParallel.Configured = 8;
+            DevBuild.IslandWorkers = 8;
             Assert.Null(RoadParallel.Frame(2f, background: false));
             RoadParallel.BeginBackground();
             RoadParallel.EndBackground();
@@ -243,7 +243,7 @@ public sealed class RoadParallelTests
             RoadParallel.EndBudget();
             Assert.Null(RoadParallel.Frame(2f, background: true));
         }
-        finally { RoadParallel.EndBackground(); RoadParallel.EndBudget(); RoadParallel.Configured = configured; }
+        finally { RoadParallel.EndBackground(); RoadParallel.EndBudget(); DevBuild.IslandWorkers = configured; }
     }
 
     private static R[] InOrder<T, R>(System.Collections.Generic.IReadOnlyList<T> items, System.Func<T, R> work) => new RoadParallel.SideWork<T, R>(items, work).ToEnd();
@@ -253,10 +253,10 @@ public sealed class RoadParallelTests
     [Fact]
     public void WorkSideBySideKeepsTheItemsOrder()
     {
-        int was = RoadParallel.Configured;
+        int was = DevBuild.IslandWorkers;
         try
         {
-            RoadParallel.Configured = 4;
+            DevBuild.IslandWorkers = 4;
             int[] items = System.Linq.Enumerable.Range(0, 60).ToArray();
             var threads = new System.Collections.Concurrent.ConcurrentDictionary<int, int>();
             using var together = new System.Threading.Barrier(4);
@@ -277,11 +277,11 @@ public sealed class RoadParallelTests
             }));
             Assert.Equal(("item 20", items.Length), (thrown.Message, done));
 
-            RoadParallel.Configured = 1;
+            DevBuild.IslandWorkers = 1;
             int here = System.Environment.CurrentManagedThreadId;
             Assert.All(InOrder(items, _ => System.Environment.CurrentManagedThreadId), id => Assert.Equal(here, id));
         }
-        finally { RoadParallel.Configured = was; }
+        finally { DevBuild.IslandWorkers = was; }
     }
 
     /// <summary>A prefab is read on the calling thread alone: the locations' index is built before any thread starts, and an item
@@ -289,11 +289,11 @@ public sealed class RoadParallelTests
     [Fact]
     public void OnlyTheCallingThreadReadsAPrefab()
     {
-        int was = RoadParallel.Configured, here = System.Environment.CurrentManagedThreadId, indexedOn = 0;
+        int was = DevBuild.IslandWorkers, here = System.Environment.CurrentManagedThreadId, indexedOn = 0;
         var source = RoadLocationProtection.Source;
         try
         {
-            RoadParallel.Configured = 4;
+            DevBuild.IslandWorkers = 4;
             RoadLocationProtection.Reset();
             RoadLocationProtection.Source = () =>
             {
@@ -310,6 +310,6 @@ public sealed class RoadParallelTests
             Assert.Equal(here, indexedOn);
             Assert.False(RoadParallel.SideBySide);
         }
-        finally { RoadParallel.Configured = was; RoadLocationProtection.Source = source; RoadLocationProtection.Reset(); }
+        finally { DevBuild.IslandWorkers = was; RoadLocationProtection.Source = source; RoadLocationProtection.Reset(); }
     }
 }

@@ -265,7 +265,7 @@ public class CheckpointWriterTests : IDisposable
     [Fact]
     public async Task ABackgroundIslandIsBuiltWithCheckpointsWhileAStoreIsOpen()
     {
-        int workers = RoadParallel.Configured;
+        int workers = DevBuild.IslandWorkers;
         async Task<bool> Asked(int tag)
         {
             bool asked = false;
@@ -280,7 +280,7 @@ public class CheckpointWriterTests : IDisposable
             CheckpointWriter.Open(new CheckpointStore(m_root, Run), loaded: null);
             Assert.True(await Asked(9));
         }
-        finally { StagedIslands.Drain(); CrossIslandReads.EndStaging(); RoadParallel.EndBudget(); RoadParallel.Configured = workers; }
+        finally { StagedIslands.Drain(); CrossIslandReads.EndStaging(); RoadParallel.EndBudget(); DevBuild.IslandWorkers = workers; }
     }
 
     [Fact]
@@ -389,7 +389,7 @@ public class CheckpointWriterTests : IDisposable
     [Fact]
     public async Task ABackgroundIslandDrainedLeavesNoCheckpointAndOnePublishedOrStoppedForTheGameGoingKeepsItsOwn()
     {
-        int workers = RoadParallel.Configured;
+        int workers = DevBuild.IslandWorkers;
         try
         {
             RoadNetworkGenerator.Reset();
@@ -417,7 +417,7 @@ public class CheckpointWriterTests : IDisposable
             StagedIslands.Stop();
             Assert.True(Written(3));
         }
-        finally { StagedIslands.End(); CrossIslandReads.EndStaging(); RoadParallel.EndBudget(); RoadParallel.Configured = workers; }
+        finally { StagedIslands.End(); CrossIslandReads.EndStaging(); RoadParallel.EndBudget(); DevBuild.IslandWorkers = workers; }
     }
 
     /// <summary>An attempt's checkpoints that cannot be deleted as it is let go of: its island's forgetting failed (as any other
@@ -425,7 +425,7 @@ public class CheckpointWriterTests : IDisposable
     [Fact]
     public void AnAttemptWhoseCheckpointCannotBeDeletedAsItIsLetGoOfStaysHidden()
     {
-        int workers = RoadParallel.Configured;
+        int workers = DevBuild.IslandWorkers;
         try
         {
             RoadNetworkGenerator.Reset();
@@ -438,7 +438,7 @@ public class CheckpointWriterTests : IDisposable
             StagedIslands.Drain(attempt);
             Assert.True(CrossIslandReads.IsHidden(6), "an island whose checkpoint was not deleted was let go of");
         }
-        finally { StagedIslands.End(); CrossIslandReads.EndStaging(); RoadParallel.EndBudget(); RoadParallel.Configured = workers; }
+        finally { StagedIslands.End(); CrossIslandReads.EndStaging(); RoadParallel.EndBudget(); DevBuild.IslandWorkers = workers; }
     }
 
     /// <summary>

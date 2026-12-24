@@ -232,7 +232,7 @@ public static class RoadNetworkPersistence
     {
         if (s_metadataZdo != null)
         {
-            Log.LogDebug("[META] Metadata ZDO already cached");
+            DevBuild.Say("[META] Metadata ZDO already cached");
             return;
         }
 
@@ -241,7 +241,7 @@ public static class RoadNetworkPersistence
         {
             // Migrate old ZDOs that were created at origin to far position
             MigrateZdoPosition(s_metadataZdo);
-            Log.LogDebug($"[META] Found existing metadata ZDO: {s_metadataZdo.m_uid}");
+            DevBuild.Say($"[META] Found existing metadata ZDO: {s_metadataZdo.m_uid}");
             return;
         }
 
@@ -256,7 +256,7 @@ public static class RoadNetworkPersistence
         s_metadataZdo.SetPrefab(MetadataPrefabHash);
         s_metadataZdo.SetOwner(ZDOMan.instance.m_sessionID);
 
-        Log.LogDebug($"[META] Created metadata ZDO directly: m_uid={s_metadataZdo.m_uid}, prefab={s_metadataZdo.GetPrefab()}, owner={s_metadataZdo.GetOwner()}");
+        DevBuild.Say($"[META] Created metadata ZDO directly: m_uid={s_metadataZdo.m_uid}, prefab={s_metadataZdo.GetPrefab()}, owner={s_metadataZdo.GetOwner()}");
     }
 
     /// <summary>
@@ -268,7 +268,7 @@ public static class RoadNetworkPersistence
         IReadOnlyList<RoadCrossing> roadCrossings,
         IReadOnlyCollection<Vector2s> bridgeZones)
     {
-        Log.LogDebug($"[SAVE] SaveGlobalRoadData called");
+        DevBuild.Say($"[SAVE] SaveGlobalRoadData called");
         if (!AllowsNetworkChanges)
         {
             Log.LogWarning("[SAVE] The road network was saved by a released build (format 1); it is not rewritten");
@@ -283,13 +283,13 @@ public static class RoadNetworkPersistence
             return;
         }
 
-        Log.LogDebug($"[SAVE] Using metadata ZDO: m_uid={metadataZdo.m_uid}, prefab={metadataZdo.GetPrefab()}, owner={metadataZdo.GetOwner()}");
+        DevBuild.Say($"[SAVE] Using metadata ZDO: m_uid={metadataZdo.m_uid}, prefab={metadataZdo.GetPrefab()}, owner={metadataZdo.GetOwner()}");
 
         byte[]? data = RoadSpatialGrid.SerializeAllRoadPoints();
         if (data != null && data.Length > 0)
         {
             metadataZdo.Set(GlobalRoadDataHash, data);
-            Log.LogDebug($"[SAVE] Saved global road data: {data.Length} bytes, {RoadSpatialGrid.GridCellsWithRoads} cells, {RoadSpatialGrid.StoredPointRecords} stored records");
+            DevBuild.Say($"[SAVE] Saved global road data: {data.Length} bytes, {RoadSpatialGrid.GridCellsWithRoads} cells, {RoadSpatialGrid.StoredPointRecords} stored records");
         }
         else if (RoadSpatialGrid.GridCellsWithRoads == 0)
         {
@@ -297,7 +297,7 @@ public static class RoadNetworkPersistence
             // is documented as disabling generation at zero - and it is saved on
             // the same schedule as any other, so warning here fired on every
             // autosave for the rest of the session.
-            Log.LogDebug("[SAVE] No roads to save; the network is empty.");
+            DevBuild.Say("[SAVE] No roads to save; the network is empty.");
         }
         else
         {
@@ -334,7 +334,7 @@ public static class RoadNetworkPersistence
                 if (points) RoadSpatialGrid.SerializeAllRoadPoints();
                 PlacedLocations.Serialize();
             }
-            catch (Exception e) when (e is not OutOfMemoryException) { Log.LogDebug($"[SAVE] Records not written ahead (the save writes them): {e.Message}"); }
+            catch (Exception e) when (e is not OutOfMemoryException) { DevBuild.Say($"[SAVE] Records not written ahead (the save writes them): {e.Message}"); }
         }) { IsBackground = true, Name = "ProceduralRoads save ahead", Priority = System.Threading.ThreadPriority.BelowNormal };
         s_aheadThread.Start();
     }
@@ -414,7 +414,7 @@ public static class RoadNetworkPersistence
                 }
             return ms.ToArray();
         });
-        Log.LogDebug($"[SAVE] Saved {zones.Count} zones cleared of vegetation for network {networkVersion}");
+        DevBuild.Say($"[SAVE] Saved {zones.Count} zones cleared of vegetation for network {networkVersion}");
     }
 
     /// <summary>The saved cleared-zone record into <see cref="VegetationClearing"/>; a save without one has cleared nothing.</summary>
@@ -450,33 +450,33 @@ public static class RoadNetworkPersistence
         List<RoadCrossing> roadCrossings,
         HashSet<Vector2s> bridgeZones, bool supports = true)
     {
-        Log.LogDebug("[LOAD] TryLoadGlobalRoadData called");
+        DevBuild.Say("[LOAD] TryLoadGlobalRoadData called");
         LastLoadUnreadable = false;
         s_kept.Clear();
 
         if (ZDOMan.instance == null)
         {
-            Log.LogDebug("[LOAD] ZDOMan.instance is null!");
+            DevBuild.Say("[LOAD] ZDOMan.instance is null!");
             return false;
         }
 
         ZDO? metadataZdo = FindMetadataZDO();
         if (metadataZdo == null)
         {
-            Log.LogDebug("[LOAD] No road metadata ZDO found");
+            DevBuild.Say("[LOAD] No road metadata ZDO found");
             return false;
         }
 
-        Log.LogDebug($"[LOAD] Found metadata ZDO: m_uid={metadataZdo.m_uid}, prefab={metadataZdo.GetPrefab()}");
+        DevBuild.Say($"[LOAD] Found metadata ZDO: m_uid={metadataZdo.m_uid}, prefab={metadataZdo.GetPrefab()}");
 
         byte[]? data = metadataZdo.GetByteArray(GlobalRoadDataHash, null);
         if (data == null || data.Length == 0)
         {
-            Log.LogDebug("[LOAD] Metadata ZDO found but no global road data");
+            DevBuild.Say("[LOAD] Metadata ZDO found but no global road data");
             return false;
         }
 
-        Log.LogDebug($"[LOAD] Got {data.Length} bytes of road data, deserializing...");
+        DevBuild.Say($"[LOAD] Got {data.Length} bytes of road data, deserializing...");
         return ReadNetwork(key => metadataZdo.GetByteArray(key, null), received: false,
             roadStartPoints, roadCrossings, bridgeZones, supports);
     }
@@ -526,13 +526,13 @@ public static class RoadNetworkPersistence
         byte[]? data = source(GlobalRoadDataHash);
         if (data == null || data.Length == 0)
         {
-            Log.LogDebug(received ? "[LOAD] The received network holds no road data" : "[LOAD] Metadata ZDO found but no global road data");
+            DevBuild.Say(received ? "[LOAD] The received network holds no road data" : "[LOAD] Metadata ZDO found but no global road data");
             if (received) LastLoadUnreadable = true;
             return false;
         }
         if (RoadSpatialGrid.DeserializeAllRoadPoints(data, received))
         {
-            Log.LogDebug($"[LOAD] Successfully loaded: {RoadSpatialGrid.GridCellsWithRoads} cells, {RoadSpatialGrid.StoredPointRecords} stored records");
+            DevBuild.Say($"[LOAD] Successfully loaded: {RoadSpatialGrid.GridCellsWithRoads} cells, {RoadSpatialGrid.StoredPointRecords} stored records");
 
             try
             {
@@ -699,7 +699,7 @@ public static class RoadNetworkPersistence
         if (currentPos.x < 15000f && currentPos.x > -15000f &&
             currentPos.z < 15000f && currentPos.z > -15000f)
         {
-            Log.LogDebug($"[META] Migrating metadata ZDO from {currentPos} to {FarPosition}");
+            DevBuild.Say($"[META] Migrating metadata ZDO from {currentPos} to {FarPosition}");
             zdo.SetPosition(FarPosition);
         }
     }
@@ -723,7 +723,7 @@ public static class RoadNetworkPersistence
     {
         if (ZDOMan.instance == null)
         {
-            Log.LogDebug("[FIND] ZDOMan.instance is null");
+            DevBuild.Say("[FIND] ZDOMan.instance is null");
             return null;
         }
 
@@ -734,16 +734,16 @@ public static class RoadNetworkPersistence
         {
         }
 
-        Log.LogDebug($"[FIND] Search complete: found {zdos.Count} ZDOs matching '{MetadataPrefabName}'");
+        DevBuild.Say($"[FIND] Search complete: found {zdos.Count} ZDOs matching '{MetadataPrefabName}'");
 
         if (zdos.Count > 0)
         {
             var zdo = zdos[0];
-            Log.LogDebug($"[FIND] Found ZDO: m_uid={zdo.m_uid}, prefab={zdo.GetPrefab()}, persistent={zdo.Persistent}");
+            DevBuild.Say($"[FIND] Found ZDO: m_uid={zdo.m_uid}, prefab={zdo.GetPrefab()}, persistent={zdo.Persistent}");
             return zdo;
         }
 
-        Log.LogDebug("[FIND] No matching ZDO found");
+        DevBuild.Say("[FIND] No matching ZDO found");
         return null;
     }
 
@@ -928,7 +928,7 @@ public static class RoadNetworkPersistence
                         $"Their {zones.Count} zone(s) keep the pieces they have; only zones without pieces get the new layout.");
         }
         bridgeZones.UnionWith(zones);
-        Log.LogDebug($"Loaded {bridgeZones.Count} bridge zones from ZDO");
+        DevBuild.Say($"Loaded {bridgeZones.Count} bridge zones from ZDO");
     }
 
     /// <summary>

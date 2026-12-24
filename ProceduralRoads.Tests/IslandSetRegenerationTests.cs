@@ -28,15 +28,15 @@ public sealed class IslandSetRegenerationTests : IDisposable
 
     private readonly ValheimWorldScope scope = new();
     private readonly TestConfig config = new();
-    private readonly int oldWorkers = RoadParallel.Configured;
+    private readonly int oldWorkers = DevBuild.IslandWorkers;
 
     public IslandSetRegenerationTests()
     {
         scope.WithWorld(new TwoIslands()).WithZdos().WithZoneSystem().WithNetwork(server: true);
         RoadNetworkGenerator.Reset();
-        RoadNetworkGenerator.GenerateOnLoad = true;
+        DevBuild.GenerateOnLoad = true;
         ProceduralRoadsPlugin.IslandRoadPercentage.Value = 100;
-        RoadParallel.Configured = 2;
+        DevBuild.IslandWorkers = 2;
         foreach (var (name, x, z) in new[] { ("StartTemple", -1800f, 0f), ("WoodVillage1", -1600f, 150f), ("Eikthyrnir", 1750f, 0f), ("WoodVillage1", 1950f, 150f) })
             TestLocations.Add(ZoneSystem.instance!, new ZoneSystem.LocationInstance
             {
@@ -51,7 +51,7 @@ public sealed class IslandSetRegenerationTests : IDisposable
         TwoIslands.Four = false;
         if (ZoneSystem.instance != null) RoadLifecycleManager.OnZoneSystemDestroy(ZoneSystem.instance);
         RoadNetworkGenerator.Reset();
-        RoadParallel.Configured = oldWorkers;
+        DevBuild.IslandWorkers = oldWorkers;
         config.Dispose();
         scope.Dispose();
     }
@@ -184,7 +184,7 @@ public sealed class IslandSetRegenerationTests : IDisposable
     [Fact]
     public void AStagedFirstLoadBuildsTheIslandsLeftForLaterBesideItsStartingArea()
     {
-        RoadParallel.Configured = 8;
+        DevBuild.IslandWorkers = 8;
         Func<long?> memory = GenerationMemory.AvailableBytes;
         GenerationMemory.AvailableBytes = () => null;
         using var eastStarted = new System.Threading.ManualResetEventSlim();
@@ -319,7 +319,7 @@ public sealed class IslandSetRegenerationTests : IDisposable
     [Fact]
     public void ALogoutWhileTheStartingAreaIsBuiltStopsItOverFrames()
     {
-        RoadParallel.Configured = 8;
+        DevBuild.IslandWorkers = 8;
         Func<long?> memory = GenerationMemory.AvailableBytes;
         GenerationMemory.AvailableBytes = () => null;
         int menus = 0, left = 0;
@@ -367,7 +367,7 @@ public sealed class IslandSetRegenerationTests : IDisposable
     [Fact]
     public void PlayNowIsRefusedWhileALogoutWaitsForTheBackgroundIslands()
     {
-        RoadParallel.Configured = 8;
+        DevBuild.IslandWorkers = 8;
         Func<long?> memory = GenerationMemory.AvailableBytes;
         GenerationMemory.AvailableBytes = () => null;
         using var eastHeld = new System.Threading.ManualResetEventSlim();
@@ -475,7 +475,7 @@ public sealed class IslandSetRegenerationTests : IDisposable
             foreach (var (workers, atOnce) in new[] { (2, 1), (8, 2) })
             {
                 RoadNetworkGenerator.Reset();
-                RoadParallel.Configured = workers;
+                DevBuild.IslandWorkers = workers;
                 var log = scope.CaptureLog();
                 RoadRules staged = RoadRules.FromConfig() with { StagedGeneration = true, StagedFirstLoadRadius = 500f };
                 Assert.True(RoadLifecycleManager.Begin(RoadLifecycleManager.GenerationRequest.FirstLoad(staged, NetworkCutoff.Next.Nothing, hosted: false)));
@@ -545,7 +545,7 @@ public sealed class IslandSetRegenerationTests : IDisposable
                 .Select(p => string.Join("|", PointFields.Where(f => f.Name != "addition").Select(f => FormattableString.Invariant($"{f.GetValue(p)}"))))
                 .OrderBy(s => s, StringComparer.Ordinal).ToArray();
             RoadNetworkGenerator.Reset();
-            RoadParallel.Configured = 8;
+            DevBuild.IslandWorkers = 8;
             var log = scope.CaptureLog();
             BeginStaged();
             RoadNetworkGenerator.BeforeRoadStorage = () =>
@@ -1009,7 +1009,11 @@ public sealed class IslandSetRegenerationTests : IDisposable
         // publish gives it its terrain and bridges (RoadNetworkGenerator.ApplyIslandToLoadedZones), owed still after a fault past the join.
         Island eastLand = ManualRoads.Islands(staged).Single(i => i.Center.x > 0f);
         var loaded = eastLand.Zones().Select(zone => scope.RegisterHeightmap(zone, 64, withCompiler: false)).ToList();
-        RoadNetworkGenerator.StagedPublishStepForTests = at => { if (at == step) throw new InvalidOperationException("stubbed publish fault"); };
+        RoadNetworkGenerator.StagedPublishStepForTests = at =>
+        {
+            Assert.True(BridgeStructures.HoldTelling, "an island that may not join is told of");
+            if (at == step) throw new InvalidOperationException("stubbed publish fault");
+        };
         try
         {
             StagedIslands.Tick(Array.Empty<(float x, float z)>());
@@ -1020,6 +1024,7 @@ public sealed class IslandSetRegenerationTests : IDisposable
         }
         finally { RoadNetworkGenerator.StagedPublishStepForTests = null; }
 
+        Assert.False(BridgeStructures.HoldTelling);
         Assert.Null(StagedIslands.Running);
         Assert.False(CrossIslandReads.AnyHidden);
         Assert.Equal(west, Points(east: false));
@@ -1711,7 +1716,7 @@ public sealed class IslandSetRegenerationTests : IDisposable
     [Fact]
     public void ReturnToMenuFromWaitingStopsBackgroundIslandsAndKeepsTheStartingArea()
     {
-        RoadParallel.Configured = 8;
+        DevBuild.IslandWorkers = 8;
         Func<long?> memory = GenerationMemory.AvailableBytes;
         GenerationMemory.AvailableBytes = () => null;
         using var eastHeld = new System.Threading.ManualResetEventSlim();
@@ -2167,7 +2172,7 @@ public sealed class IslandSetRegenerationTests : IDisposable
         string[] west = Points(east: false);
         var line = new List<Vector2>();
         for (float x = 1500f; x >= 1388f; x -= 2f) line.Add(new Vector2(x, 0f));
-        var plan = new RoadSpatialGrid.PlannedPath(line, line.Select(_ => 45f).ToList(), new List<RoadPointDebugInfo>(), 4, 112f, false);
+        var plan = new RoadSpatialGrid.PlannedPath(line, line.Select(_ => 45f).ToList(), 4, 112f, false);
         RoadSpatialGrid.RecordLaid(new[] { plan }, committed: RoadSpatialGrid.CommitRoad(new List<RoadSpatialGrid.PlannedPath> { plan }, ownChecked: true));
         Vector2 bank = new(1388f, 0f), far = new(1300f, 0f);
         (RoadNetworkGenerator.CrossingRegistry).Add(new RoadCrossing
@@ -2199,7 +2204,7 @@ public sealed class IslandSetRegenerationTests : IDisposable
         const float marker = 555f;
         var line = new List<Vector2>();
         for (float x = -1600f; x <= -1402f; x += 2f) line.Add(new Vector2(x, 0f));
-        var plan = new RoadSpatialGrid.PlannedPath(line, line.Select(_ => 45f).ToList(), new List<RoadPointDebugInfo>(), 4, 198f, false);
+        var plan = new RoadSpatialGrid.PlannedPath(line, line.Select(_ => 45f).ToList(), 4, 198f, false);
         RoadSpatialGrid.RecordLaid(new[] { plan }, committed: RoadSpatialGrid.CommitRoad(new List<RoadSpatialGrid.PlannedPath> { plan }, ownChecked: true));
         Vector2 eastBank = new(1402f, 0f), westBank = new(-1402f, 0f);
         (RoadNetworkGenerator.CrossingRegistry).Add(new RoadCrossing

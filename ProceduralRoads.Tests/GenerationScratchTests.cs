@@ -110,14 +110,14 @@ public sealed class GenerationScratchTests
     [Fact]
     public void ReleaseDropsScratchAndTheOldWorldFromAnIdleWorker()
     {
-        int workers = RoadParallel.Configured;
+        int workers = DevBuild.IslandWorkers;
         using var warmed = new ManualResetEventSlim();
         using var releaseWorker = new ManualResetEventSlim();
         using var nextRun = new AutoResetEvent(false);
         Dictionary<string, WeakReference>? references = null;
         Exception? failure = null;
         RoadNetworkGenerator.Reset();
-        RoadParallel.Configured = 2;
+        DevBuild.IslandWorkers = 2;
         RoadParallel.Islands(1);
         var worker = new Thread(() =>
         {
@@ -154,7 +154,7 @@ public sealed class GenerationScratchTests
             nextRun.Set();
             Hang.Until(() => !worker.IsAlive, "the worker did not return");
             RoadParallel.Islands(0);
-            RoadParallel.Configured = workers;
+            DevBuild.IslandWorkers = workers;
             RoadNetworkGenerator.ReleaseGenerationResources();
         }
     }

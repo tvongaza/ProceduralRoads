@@ -321,11 +321,11 @@ public partial class RoadPathfinder
         public long OffersNow, OffersWaiting, Landings, StairOffers, StairLandings;
         public void Fold()
         {
-            if (OffersNow != 0) { System.Threading.Interlocked.Add(ref GateOffersNow, OffersNow); OffersNow = 0; }
-            if (OffersWaiting != 0) { System.Threading.Interlocked.Add(ref GateOffersWaiting, OffersWaiting); OffersWaiting = 0; }
-            if (Landings != 0) { System.Threading.Interlocked.Add(ref GateLandings, Landings); Landings = 0; }
-            if (StairOffers != 0) { System.Threading.Interlocked.Add(ref StairGateOffers, StairOffers); StairOffers = 0; }
-            if (StairLandings != 0) { System.Threading.Interlocked.Add(ref StairGateLandings, StairLandings); StairLandings = 0; }
+            if (OffersNow != 0) { DevBuild.Count(ref GateOffersNow, OffersNow); OffersNow = 0; }
+            if (OffersWaiting != 0) { DevBuild.Count(ref GateOffersWaiting, OffersWaiting); OffersWaiting = 0; }
+            if (Landings != 0) { DevBuild.Count(ref GateLandings, Landings); Landings = 0; }
+            if (StairOffers != 0) { DevBuild.Count(ref StairGateOffers, StairOffers); StairOffers = 0; }
+            if (StairLandings != 0) { DevBuild.Count(ref StairGateLandings, StairLandings); StairLandings = 0; }
         }
     }
 
@@ -635,8 +635,8 @@ public partial class RoadPathfinder
         // A stair gate's road is its bank alone: the bank cell's centre is the state's, the bank added where it differs.
         Vector2[] far = gj.Far?.Road ?? new[] { gj.Crossing.ToBank, CellCentre(gj.Crossing.ToCell) },
             near = gj.Near?.Road ?? new[] { gj.Crossing.FromBank, CellCentre(gj.Crossing.FromCell) };
-        if (gj.Far == null) System.Threading.Interlocked.Increment(ref StairGateFarBought);
-        if (gj.Near == null) System.Threading.Interlocked.Increment(ref StairGateNearBought);
+        if (gj.Far == null) DevBuild.Count(ref StairGateFarBought);
+        if (gj.Near == null) DevBuild.Count(ref StairGateNearBought);
         for (int k = far.Length - 2; k >= 0; k--) if (gj.Far != null || path[path.Count - 1] != far[k]) path.Add(far[k]);
         for (int k = 0; k <= near.Length - 2; k++) if (gj.Near != null || near[k] != near[near.Length - 1]) path.Add(near[k]);
         if (gj.Crossing.Viaduct)

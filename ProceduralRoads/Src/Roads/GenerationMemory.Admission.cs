@@ -18,11 +18,6 @@ internal static partial class GenerationMemory
     /// read. Read before each island starts (<see cref="IslandAdmission"/>); tests put a fake reader here.</summary>
     internal static Func<long?> AvailableBytes = MachineMemory.Available;
 
-    /// <summary>A machine of this many bytes in all, for measuring a small machine on a large one (the MEMORY_LIMIT_MB
-    /// validation switch, not a setting): available is then also at most this less what this process holds. 0 = the machine
-    /// as it is.</summary>
-    internal static long SimulatedMachineBytes;
-
     /// <summary>Whether one more island may start with <paramref name="building"/> islands being built: the memory available
     /// holds a share for each island building once it starts (<see cref="IslandShareBytes"/> x (building + 1)) and the
     /// reserve; unread memory (null) holds back nothing. With none building an island always starts
