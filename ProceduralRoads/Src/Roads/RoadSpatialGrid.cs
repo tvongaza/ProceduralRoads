@@ -3397,6 +3397,9 @@ public static partial class RoadSpatialGrid
         internal static AskedFilter FromDelegate(Func<List<RoadPoint>, bool>? reads) =>
             reads == null ? All : new(Kind.Custom, 0f, 0f, 0f, 0f, 0f, 0f, reads);
 
+        /// <summary>Whether taking points away never makes it hold where it did not (a caller's own test may be anything).</summary>
+        internal bool MorePointsOnlyAdd => m_kind != Kind.Custom;
+
         internal bool Evaluate(List<RoadPoint> points)
         {
             switch (m_kind)
@@ -3442,6 +3445,8 @@ public static partial class RoadSpatialGrid
     /// compared. While every answer is the same, so is the verdict (StructureEnds.Gates: a crossing's gates read the roads their
     /// landings raise, RoadStairRuns.RaiseOnTheGround). Asked again on this island with no write since it last held
     /// (RoadNetworkGenerator.IslandNetworkVersion: another island's writes are to roads this one does not read), nothing is read.
+    /// A question answered with nothing (most of them: no road stands at a landing yet) is not kept by itself: one box holds all of
+    /// them, and a road point new inside it has the verdict worked out again, whether or not that question would have read it.
     /// Frozen into compact flat arrays on exit from <see cref="Reading"/> (using thread-local scratch while recording) so cached
     /// gates retain no per-gate Dictionary or List overhead.
     /// </summary>
@@ -3492,8 +3497,15 @@ public static partial class RoadSpatialGrid
                 CellSnap[] cells = Cells.Count == 0 ? Array.Empty<CellSnap>() : new CellSnap[Cells.Count];
                 int i = 0;
                 foreach (var kv in Cells) cells[i++] = new CellSnap(kv.Key, kv.Value);
-                AskedEntry[] asked = AskedList.Count == 0 ? Array.Empty<AskedEntry>() : AskedList.ToArray();
-                return new CellsRead(cells, asked, HeldAt);
+                float x0 = float.PositiveInfinity, z0 = float.PositiveInfinity, x1 = float.NegativeInfinity, z1 = float.NegativeInfinity;
+                List<AskedEntry>? answered = null;
+                foreach (AskedEntry q in AskedList)
+                {
+                    if (q.Answer != 0L || !q.Filter.MorePointsOnlyAdd) { (answered ??= new()).Add(q); continue; }
+                    x0 = Mathf.Min(x0, q.At.x - q.Radius); x1 = Mathf.Max(x1, q.At.x + q.Radius);
+                    z0 = Mathf.Min(z0, q.At.z - q.Radius); z1 = Mathf.Max(z1, q.At.z + q.Radius);
+                }
+                return new CellsRead(cells, answered == null ? Array.Empty<AskedEntry>() : answered.ToArray(), (x0, z0, x1, z1), AskedList.Count, HeldAt);
             }
         }
 
@@ -3530,20 +3542,25 @@ public static partial class RoadSpatialGrid
             }
         }
 
-        private static readonly CellsRead Empty = new(Array.Empty<CellSnap>(), Array.Empty<AskedEntry>(), 0);
+        private static readonly CellsRead Empty = new(Array.Empty<CellSnap>(), Array.Empty<AskedEntry>(), default, 0, 0);
         private readonly CellSnap[] m_cells;
+        /// <summary>The questions something answered.</summary>
         private readonly AskedEntry[] m_asked;
+        /// <summary>The box round every question nothing answered (empty where there was none).</summary>
+        private readonly (float x0, float z0, float x1, float z1) m_nothingIn;
         private int m_heldAt;
 
-        private CellsRead(CellSnap[] cells, AskedEntry[] asked, int heldAt)
+        private CellsRead(CellSnap[] cells, AskedEntry[] asked, (float x0, float z0, float x1, float z1) nothingIn, int count, int heldAt)
         {
             m_cells = cells;
             m_asked = asked;
+            m_nothingIn = nothingIn;
+            Count = count;
             m_heldAt = heldAt;
         }
 
         /// <summary>How many questions were asked.</summary>
-        internal int Count => m_asked.Length;
+        internal int Count { get; }
 
         /// <summary>What a question answered, as far as its reader reads it, whatever the order the points came in: nothing where
         /// <paramref name="filter"/> does not hold of them (the reader then reads none of them), else the points, each by its
@@ -3567,10 +3584,17 @@ public static partial class RoadSpatialGrid
             return sum;
         }
 
-        /// <summary>Whether every question answers as it did.</summary>
+        private static bool StoodIn(RoadPoint[]? points, in RoadPoint rp)
+        {
+            if (points == null) return false;
+            foreach (RoadPoint had in points) if (had.p == rp.p && had.Kind == rp.Kind && had.island == rp.island) return true;
+            return false;
+        }
+
+        /// <summary>Whether every question answers as it did (a road point new where nothing was answered: taken as not).</summary>
         internal bool Unchanged()
         {
-            if (m_cells.Length == 0 && m_asked.Length == 0) return true;
+            if (Count == 0) return true;
             int now = RoadNetworkGenerator.IslandNetworkVersion;
             if (Volatile.Read(ref m_heldAt) == now) return true;
             lock (m_cells)
@@ -3583,6 +3607,12 @@ public static partial class RoadSpatialGrid
                 }
                 if (!same)
                 {
+                    int me = CrossIslandReads.Me;
+                    foreach (CellSnap c in m_cells)
+                        if (m_roadPoints.TryGetValue(c.Cell, out var stored) && !ReferenceEquals(stored, c.Points))
+                            foreach (RoadPoint rp in stored)
+                                if (rp.p.x >= m_nothingIn.x0 && rp.p.x <= m_nothingIn.x1 && rp.p.y >= m_nothingIn.z0 && rp.p.y <= m_nothingIn.z1
+                                    && CrossIslandReads.Sees(me, rp.island) && !StoodIn(c.Points, rp)) return false;
                     for (int i = 0; i < m_asked.Length; i++)
                     {
                         ref readonly AskedEntry q = ref m_asked[i];

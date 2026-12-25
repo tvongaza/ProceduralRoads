@@ -63,20 +63,26 @@ public sealed class BridgeStructures : IStructureSource
         /// <summary>Whether they are what planning <paramref name="crossing"/> now would give: nothing of it or near it changed.</summary>
         internal bool Stands(RoadCrossing crossing) =>
             m_near.Stand && ReferenceEquals(m_saved, BuiltBridges.Of(crossing)) && m_crossing.SameButIsland(StructureEnds.CrossingFields.Of(crossing));
+    }
 
-        /// <summary>The box a crossing's banks and ends stand in, half its width and an end's steps round them.</summary>
-        private static (Vector2 low, Vector2 high) BoxOf(RoadCrossing c)
-        {
-            Vector2 low = c.FromBank, high = c.FromBank;
-            foreach (Vector2? at in new[] { c.ToBank, c.FromLand, c.ToLand, c.FromEnd?.Edge, c.ToEnd?.Edge })
-                if (at is Vector2 p)
-                {
-                    low = new Vector2(Mathf.Min(low.x, p.x), Mathf.Min(low.y, p.y));
-                    high = new Vector2(Mathf.Max(high.x, p.x), Mathf.Max(high.y, p.y));
-                }
-            var round = new Vector2(c.Width * 0.5f + 16f, c.Width * 0.5f + 16f);
-            return (low - round, high + round);
-        }
+    /// <summary>How far past its banks and ends a structure in any kit reaches at most: the bay its deck runs on over a bank
+    /// (DvergrViaduct.BayDeckReach), an end's most steps (StructureEnds.MostEndSteps, one past them where the ground asks more), and
+    /// its widest half deck with the pieces standing out from it.</summary>
+    private const float ReachRound = DvergrViaduct.BayDeckReach + (RoadConstants.EndStepsMost + 1) * StairLayout.PieceRun + DvergrViaduct.HalfWidth + 5f;
+
+    /// <summary>The box a crossing's structure stands in, from its crossing alone (nothing solved): its banks and ends, half its width
+    /// and <see cref="ReachRound"/> round them.</summary>
+    internal static (Vector2 low, Vector2 high) BoxOf(RoadCrossing c)
+    {
+        Vector2 low = c.FromBank, high = c.FromBank;
+        foreach (Vector2? at in new[] { c.ToBank, c.FromLand, c.ToLand, c.FromEnd?.Edge, c.ToEnd?.Edge })
+            if (at is Vector2 p)
+            {
+                low = new Vector2(Mathf.Min(low.x, p.x), Mathf.Min(low.y, p.y));
+                high = new Vector2(Mathf.Max(high.x, p.x), Mathf.Max(high.y, p.y));
+            }
+        var round = new Vector2(c.Width * 0.5f + ReachRound, c.Width * 0.5f + ReachRound);
+        return (low - round, high + round);
     }
 
     /// <summary>The bridges' plans of the last <see cref="PlanWork"/>, and the world and rules they were made in.</summary>

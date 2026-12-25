@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace ProceduralRoads;
@@ -148,7 +149,7 @@ internal sealed class StairKeepOut
     /// Held packed: the cells' keys (<see cref="CellKey"/>) in ascending order, where each one's boxes start in
     /// <see cref="m_cellBoxes"/> (one more start than keys, the last the count), and the boxes' numbers cell after cell. A
     /// dictionary of lists held about 100 bytes a cell, most of a set's memory (a deck's model covers a hundred cells), and the
-    /// generation keeps hundreds of thousands of sets (<see cref="s_models"/>, <see cref="s_leaving"/>).</summary>
+    /// generation keeps hundreds of thousands of sets (<see cref="IslandMemos.Models"/>, <see cref="IslandMemos.Leaving"/>).</summary>
     private readonly long[] m_cellKeys;
     private readonly int[] m_cellStarts;
     private readonly int[] m_cellBoxes;
@@ -174,20 +175,37 @@ internal sealed class StairKeepOut
 
     private bool Dropped(int i) => m_dropped != null && Array.BinarySearch(m_dropped, i) >= 0;
 
+    /// <summary>The boxes of <see cref="m_boxes"/> this set keeps only the part of under a walk (<see cref="Clipped"/>; ascending),
+    /// and those parts, or null for none: each on its box's own footprint, so the other's index and reaches hold for it.</summary>
+    private readonly int[]? m_clipped;
+    private readonly Box[]? m_clippedParts;
+
+    /// <summary>Box <paramref name="i"/> of <see cref="m_boxes"/> as this set has it: its part under the walk where it is clipped.</summary>
+    private Box At(int i)
+    {
+        if (m_clipped != null)
+        {
+            int c = Array.BinarySearch(m_clipped, i);
+            if (c >= 0) return m_clippedParts![c];
+        }
+        return m_boxes[i];
+    }
+
     /// <summary>This set's boxes, in order (those it leaves out not among them).</summary>
     private IEnumerable<Box> KeptBoxes()
     {
         for (int i = 0; i < m_boxes.Length; i++)
-            if (!Dropped(i)) yield return m_boxes[i];
+            if (!Dropped(i)) yield return At(i);
     }
 
-    internal IReadOnlyList<Box> Boxes => m_dropped == null ? m_boxes : new List<Box>(KeptBoxes());
+    internal IReadOnlyList<Box> Boxes => m_dropped == null && m_clipped == null ? m_boxes : new List<Box>(KeptBoxes());
 
     /// <summary><paramref name="of"/>'s bodies but its boxes <paramref name="dropped"/> (ascending, of <paramref name="of"/>'s
     /// boxes): its boxes and index shared, read as a set of the kept boxes alone (in their order, each cell's in theirs,
     /// its bounds theirs), so it meets as the copy of them would.</summary>
-    private StairKeepOut(StairKeepOut of, int[] dropped)
+    private StairKeepOut(StairKeepOut of, int[] dropped, int[]? clipped, Box[]? clippedParts)
     {
+        m_clipped = clipped; m_clippedParts = clippedParts;
         m_boxes = of.m_boxes; m_ex = of.m_ex; m_ez = of.m_ez;
         if (of.m_boxes.Length - dropped.Length <= DirectScanBoxes)
         {
@@ -199,14 +217,14 @@ internal sealed class StairKeepOut
         {
             m_cellKeys = of.m_cellKeys; m_cellStarts = of.m_cellStarts; m_cellBoxes = of.m_cellBoxes;
         }
-        m_dropped = dropped;
+        m_dropped = dropped.Length == 0 ? null : dropped;
         m_minX = m_minZ = float.PositiveInfinity;
         m_maxX = m_maxZ = float.NegativeInfinity;
         bool hasWalks = false;
         for (int i = 0; i < m_boxes.Length; i++)
         {
             if (Dropped(i)) continue;
-            Box b = m_boxes[i];
+            Box b = At(i);
             if (b.From == Source.Walk) hasWalks = true;
             Grow(b.Centre.x - m_ex[i], b.Centre.x + m_ex[i], b.Centre.y - m_ez[i], b.Centre.y + m_ez[i]);
         }
@@ -353,7 +371,7 @@ internal sealed class StairKeepOut
             for (int i = 0; i < m_boxes.Length; i++)
             {
                 if (m_dropped != null && Array.BinarySearch(m_dropped, i) >= 0) continue;
-                Box b = m_boxes[i];
+                Box b = At(i);
                 if (b.From != Source.Walk || !(b.Low < topY)) continue;
                 if (FloatBits.Abs(b.Centre.x - centre.x) >= m_ex[i] + ex || FloatBits.Abs(b.Centre.y - centre.y) >= m_ez[i] + ez) continue;
                 if (Overlap(centre, f, r, hz, hx, b, StairLayout.OverlapTolerance)) return true;
@@ -369,7 +387,7 @@ internal sealed class StairKeepOut
                 {
                     int i = m_cellBoxes[k];
                     if (m_dropped != null && Array.BinarySearch(m_dropped, i) >= 0) continue;
-                    Box b = m_boxes[i];
+                    Box b = At(i);
                     if (b.From != Source.Walk || !(b.Low < topY)) continue;
                     if (FloatBits.Abs(b.Centre.x - centre.x) >= m_ex[i] + ex || FloatBits.Abs(b.Centre.y - centre.y) >= m_ez[i] + ez) continue;
                     if (Overlap(centre, f, r, hz, hx, b, StairLayout.OverlapTolerance)) return true;
@@ -402,7 +420,7 @@ internal sealed class StairKeepOut
                 for (int i = 0; i < m_boxes.Length; i++)
                 {
                     if (m_dropped != null && Array.BinarySearch(m_dropped, i) >= 0) continue;
-                    Box b = m_boxes[i];
+                    Box b = At(i);
                     if (b.From != Source.Walk || !(s.High > b.Low && s.Low < b.High - 1e-3f)) continue;
                     if (FloatBits.Abs(b.Centre.x - s.Centre.x) >= m_ex[i] + ex || FloatBits.Abs(b.Centre.y - s.Centre.y) >= m_ez[i] + ez) continue;
                     if (Overlap(s.Centre, u, v, s.HalfU, s.HalfV, b, StairLayout.OverlapTolerance)
@@ -420,7 +438,7 @@ internal sealed class StairKeepOut
                     {
                         int i = m_cellBoxes[k];
                         if (m_dropped != null && Array.BinarySearch(m_dropped, i) >= 0) continue;
-                        Box b = m_boxes[i];
+                        Box b = At(i);
                         if (b.From != Source.Walk || !(s.High > b.Low && s.Low < b.High - 1e-3f)) continue;
                         if (FloatBits.Abs(b.Centre.x - s.Centre.x) >= m_ex[i] + ex || FloatBits.Abs(b.Centre.y - s.Centre.y) >= m_ez[i] + ez) continue;
                         if (Overlap(s.Centre, u, v, s.HalfU, s.HalfV, b, StairLayout.OverlapTolerance)
@@ -454,7 +472,7 @@ internal sealed class StairKeepOut
                 for (int i = 0; i < m_boxes.Length; i++)
                 {
                     if (m_dropped != null && Array.BinarySearch(m_dropped, i) >= 0) continue;
-                    Box b = m_boxes[i];
+                    Box b = At(i);
                     if (!(b.High > low && b.Low < high)) continue;
                     if (FloatBits.Abs(b.Centre.x - c.x) >= m_ex[i] + ex || FloatBits.Abs(b.Centre.y - c.y) >= m_ez[i] + ez) continue;
                     if (Overlap(c, f, r, hz, hx, b)) { kind = b.Kind; from = b.From; return b.Centre; }
@@ -470,7 +488,7 @@ internal sealed class StairKeepOut
                     {
                         int i = m_cellBoxes[k];
                         if (m_dropped != null && Array.BinarySearch(m_dropped, i) >= 0) continue;
-                        Box b = m_boxes[i];
+                        Box b = At(i);
                         if (!(b.High > low && b.Low < high)) continue;
                         if (FloatBits.Abs(b.Centre.x - c.x) >= m_ex[i] + ex || FloatBits.Abs(b.Centre.y - c.y) >= m_ez[i] + ez) continue;
                         if (Overlap(c, f, r, hz, hx, b)) { kind = b.Kind; from = b.From; return b.Centre; }
@@ -479,6 +497,9 @@ internal sealed class StairKeepOut
         }
         return null;
     }
+
+    /// <summary>How far round a plan's walked pieces the room beyond its ends reaches at most (<see cref="MayMeetBeyond"/>).</summary>
+    internal const float BeyondReach = StairEnds.BeyondDepth + StairLayout.PieceRun * 2f;
 
     /// <summary>Conservative AABB pre-check for <see cref="RoadStairRuns.BeyondMet"/>: whether any non-dropped body in this
     /// keep-out can overlap the room beyond any walked piece of <paramref name="plan"/>. False proves <see cref="FirstMet"/> on
@@ -506,7 +527,7 @@ internal sealed class StairKeepOut
             if (pos.y > maxY) maxY = pos.y;
         }
         if (!any) return false;
-        float padXZ = StairEnds.BeyondDepth + StairLayout.PieceRun * 2f;
+        float padXZ = BeyondReach;
         minX -= padXZ; maxX += padXZ;
         minZ -= padXZ; maxZ += padXZ;
         if (maxX <= m_minX || minX >= m_maxX || maxZ <= m_minZ || minZ >= m_maxZ) return false;
@@ -518,7 +539,7 @@ internal sealed class StairKeepOut
             for (int i = 0; i < m_boxes.Length; i++)
             {
                 if (m_dropped != null && Array.BinarySearch(m_dropped, i) >= 0) continue;
-                Box b = m_boxes[i];
+                Box b = At(i);
                 if (b.High <= lowY || b.Low >= highY) continue;
                 if (b.Centre.x + m_ex[i] > minX && b.Centre.x - m_ex[i] < maxX && b.Centre.y + m_ez[i] > minZ && b.Centre.y - m_ez[i] < maxZ)
                     return true;
@@ -534,7 +555,7 @@ internal sealed class StairKeepOut
                 {
                     int i = m_cellBoxes[k];
                     if (m_dropped != null && Array.BinarySearch(m_dropped, i) >= 0) continue;
-                    Box b = m_boxes[i];
+                    Box b = At(i);
                     if (b.High <= lowY || b.Low >= highY) continue;
                     if (b.Centre.x + m_ex[i] > minX && b.Centre.x - m_ex[i] < maxX && b.Centre.y + m_ez[i] > minZ && b.Centre.y - m_ez[i] < maxZ)
                         return true;
@@ -670,12 +691,6 @@ internal sealed class StairKeepOut
 
     // ---------------------------------------------------------------- a structure's bodies
 
-    /// <summary>A structure's bodies made this generation, by its crossing as it stands when asked (its banks, width, deck height
-    /// and raise allowance) and whether whole or its deck's alone: a road's ends are met on every trial, the same flight's site
-    /// asked again and again. Kept by the island that asked (CrossIslandReads.Me, 0 off the islands) until it is built
-    /// (<see cref="ForgetIsland"/>).</summary>
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(int, int, int, int, int, int, int, bool, int), StairKeepOut?> s_structures = new();
-
     /// <summary>A staircase's supports made this generation, by the staircase and how many pieces it had.</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<StairRun, (int count, StairKeepOut? bodies)> s_supports = new();
 
@@ -694,7 +709,10 @@ internal sealed class StairKeepOut
     {
         public readonly (WorldGenerator world, int me, long version) Key;
         public readonly RoadCrossing[] Laid;
-        public readonly StairKeepOut?[] LaidBodies;
+        private readonly (StairKeepOut? bodies, bool solved)[] m_laid;
+        private readonly (Vector2 low, Vector2 high)[] m_laidIn;
+        private readonly WorldGenerator m_world;
+        private readonly RoadRules m_rules;
         public readonly StairRun[] Runs;
         private readonly int[] m_counts;
         private readonly StairKeepOut?[] m_bodies;
@@ -706,13 +724,32 @@ internal sealed class StairKeepOut
         {
             Key = key;
             Laid = RoadNetworkGenerator.LaidStructures().ToArray();
-            LaidBodies = Array.ConvertAll(Laid, l => OfStructure(l, world, whole: true, rules));
+            m_laid = new (StairKeepOut?, bool)[Laid.Length];
+            m_laidIn = Array.ConvertAll(Laid, BridgeStructures.BoxOf);
+            m_world = world;
+            m_rules = rules;
             IReadOnlyList<StairRun> runs = StairStructures.Runs;
             Runs = new StairRun[runs.Count];
             for (int i = 0; i < Runs.Length; i++) Runs[i] = runs[i];
             m_counts = new int[Runs.Length];
             m_bodies = new StairKeepOut?[Runs.Length];
             for (int i = 0; i < Runs.Length; i++) m_counts[i] = -1;
+        }
+
+        /// <summary>The <paramref name="i"/>th structure's bodies, whole, solved as a walk first comes near it: null too where nothing of it
+        /// can reach into <paramref name="region"/> (x0, z0, x1, z1; null: everywhere), read from the box it stands in
+        /// (BridgeStructures.BoxOf) without solving it. Solved late or early it is the same: no road laid after it changes the ground
+        /// under it (RoadNetworkGenerator.UnderAPlannedStructure), and a generated one that shares its crossing has it solved before
+        /// it is stored (RoadNetworkGenerator.SolveShared). A manual road that shares one lets go of its bodies: the next reads it as it
+        /// stands. An island built on from a checkpoint has none of them kept: one it asks for is solved on the ground as the checkpoint
+        /// left it, a road sharing the crossing stored before it included.</summary>
+        public StairKeepOut? LaidBodies(int i, (float x0, float z0, float x1, float z1)? region)
+        {
+            if (m_laid[i].solved) return m_laid[i].bodies;
+            if (!ForUncachedParts && region is var (x0, z0, x1, z1)
+                && (m_laidIn[i].high.x <= x0 || m_laidIn[i].low.x >= x1 || m_laidIn[i].high.y <= z0 || m_laidIn[i].low.y >= z1)) return null;
+            m_laid[i] = (OfStructure(Laid[i], m_world, whole: true, m_rules), true);
+            return m_laid[i].bodies;
         }
 
         /// <summary>The <paramref name="i"/>th staircase's bodies (<see cref="OfStaircase"/>), read again where its pieces changed.</summary>
@@ -797,40 +834,39 @@ internal sealed class StairKeepOut
     {
         PartsChanged(0);
         t_network = null;
-        s_structures.Clear();
-        s_models.Clear();
+        IslandMemos.Reset();
         s_supports.Clear();
         s_staircases.Clear();
-        s_leaving.Clear();
         s_unions.Clear();
         RoadStairRuns.ForgetFlightBodies();
         t_lastOf = null;
         t_last = null;
     }
 
-    /// <summary>Island <paramref name="island"/> (CrossIslandReads) is built, on its worker's thread (RoadNetworkGenerator.LetGoOfIsland):
-    /// the bodies it made are let go of now, not held to the generation's end. Each is kept by the island that asked
-    /// (<see cref="s_structures"/>, <see cref="s_models"/>, <see cref="s_leaving"/>: the island in every key, as an island's crossing
-    /// gates are, StructureEnds.ForgetIslandGates), so no other island ever reads one of them; and this thread's last walk's parts
-    /// and flight, made on the island. A cache's forgetting: verdict-neutral (an island that asked again would make them as they were).</summary>
-    internal static void ForgetIsland(int island)
+    /// <summary>This thread's island is built (RoadNetworkGenerator.LetGoOfIsland): this thread's last walk's parts and flight, made on
+    /// it, are let go of. The bodies the island's searches kept go with its memos (<see cref="IslandMemos.End"/>).</summary>
+    internal static void ForgetThreadWalk()
     {
-        foreach (var key in s_structures.Keys) if (key.Item9 == island) s_structures.TryRemove(key, out _);
-        foreach (var key in s_models.Keys) if (key.Item8 == island) s_models.TryRemove(key, out _);
-        foreach (var key in s_leaving.Keys) if (key.Item7 == island) s_leaving.TryRemove(key, out _);
-        t_network = null;
+        // Emptied, not only dropped: the run holds it to its end (RoadNetworkGenerator.GenerationScratch).
+        t_network?.Clear();
         t_lastOf = null;
         t_last = null;
     }
 
-    /// <summary>Tests: how many bodies <see cref="ForgetIsland"/> would let go of for <paramref name="island"/>.</summary>
-    internal static int KeptForIsland(int island)
+    /// <summary>A manual road is done with, off the islands (ManualRoads.ForgetSearch): this thread's last walk, and the bodies of the
+    /// staircases it sees, read again as they stand by the next.</summary>
+    internal static void ForgetWalks() => ForgetWalks(CrossIslandReads.Sees);
+
+    /// <summary>This thread's island <paramref name="island"/> is built (RoadNetworkGenerator.LetGoOfIsland): its last walk, and the bodies of
+    /// the island's staircases.</summary>
+    internal static void ForgetIsland(int island) => ForgetWalks(of => of == island);
+
+    private static void ForgetWalks(Func<int, bool> island)
     {
-        int n = 0;
-        foreach (var key in s_structures.Keys) if (key.Item9 == island) n++;
-        foreach (var key in s_models.Keys) if (key.Item8 == island) n++;
-        foreach (var key in s_leaving.Keys) if (key.Item7 == island) n++;
-        return n;
+        ForgetThreadWalk();
+        s_unions.Clear();
+        foreach (StairRun run in s_staircases.Keys) if (island(run.Island)) s_staircases.TryRemove(run, out _);
+        foreach (StairRun run in s_supports.Keys) if (island(run.Island)) s_supports.TryRemove(run, out _);
     }
 
     /// <summary>The bodies a flight off <paramref name="own"/>'s deck at its end <paramref name="at"/> keeps out of (the class's
@@ -859,13 +895,14 @@ internal sealed class StairKeepOut
     /// <summary><see cref="ForWalk(WorldGenerator, RoadCrossing?, StructureEnds.End?, out string)"/>, but only the parts whose
     /// bodies reach into <paramref name="region"/> (x0, z0, x1, z1; null: every part): a search held to a corridor tries no walk
     /// outside it (<see cref="SearchRegion"/>), so the parts outside meet none of its walks and are left out of what keeps its
-    /// layout, verdict-neutral (a structure laid far off does not lay it again).</summary>
+    /// layout, verdict-neutral (a structure laid far off does not lay it again). A search's region is asked again; one
+    /// laid flight's or road's own (<paramref name="once"/>) is not, and is not kept (<see cref="NetworkParts.Walks"/>).</summary>
     internal static StairKeepOut? ForWalk(WorldGenerator world, RoadCrossing? own, StructureEnds.End? at, (float x0, float z0, float x1, float z1)? region,
-        out string parts, RoadRules rules)
+        out string parts, RoadRules rules, bool once = false)
     {
         NetworkParts network = NetworkPartsOf(world, rules);
         IReadOnlyList<RoadCrossing>? mine = RoadCrossings;
-        if (ForUncachedParts) return ForWalkOf(network, world, own, at, region, mine, out parts, rules);
+        if (ForUncachedParts || once) return ForWalkOf(network, world, own, at, region, mine, out parts, rules);
         network.ForgetWalksIfPiecesChanged();
         var key = (own, at?.Edge, at?.Up, at?.Height, region);
         if (network.Walks.TryGetValue(key, out var had) && SameCrossings(had.mine, mine)) { parts = had.parts; return had.bodies; }
@@ -901,7 +938,7 @@ internal sealed class StairKeepOut
         if (own != null && at is StructureEnds.End end) Add(Leaving(OfStructure(own, world, whole: false, rules), end));
         RoadCrossing[] laidBefore = network.Laid;
         for (int i = 0; i < laidBefore.Length; i++)
-            if (own == null || !ReferenceEquals(laidBefore[i], own) && !RoadCrossing.SameBanks(laidBefore[i], own)) Add(network.LaidBodies[i]);
+            if (own == null || !ReferenceEquals(laidBefore[i], own) && !RoadCrossing.SameBanks(laidBefore[i], own)) Add(network.LaidBodies(i, region));
         if (mine != null)
             foreach (RoadCrossing c in mine)
             {
@@ -931,15 +968,13 @@ internal sealed class StairKeepOut
         return t_last;
     }
 
-    /// <summary>The bodies a road staircase's walk keeps out of where it is laid now (<see cref="ForWalk"/>
-    /// of no deck), and its <paramref name="parts"/>; null without a world (and parts empty).</summary>
-    internal static StairKeepOut? ForRoadStairs(WorldGenerator? world, out string parts, RoadRules rules)
-    {
-        parts = "";
-        return world != null ? ForWalk(world, null, null, out parts, rules) : null;
-    }
+    /// <summary>The bodies <paramref name="plan"/>, a road staircase laid out now, may meet (<see cref="ForWalk"/> of no deck): those
+    /// reaching where its walk or the room beyond its ends stands. Null for none, or without a world.</summary>
+    internal static StairKeepOut? ForLaid(StairPlan plan, WorldGenerator? world, RoadRules rules) => world == null ? null
+        : ForWalk(world, null, null, StructureEnds.WalkRegion(new[] { plan }, BeyondReach), out _, rules, once: true);
 
-    /// <summary><see cref="ForRoadStairs(WorldGenerator?, out string)"/> for a search from <paramref name="a"/> to <paramref name="b"/>
+    /// <summary>The bodies a road staircase's walk keeps out of where it is laid now (<see cref="ForWalk"/>
+    /// of no deck), and its <paramref name="parts"/>, null without a world (and parts empty), for a search from <paramref name="a"/> to <paramref name="b"/>
     /// <paramref name="width"/> wide held to <paramref name="corridor"/>: only the parts reaching into its region
     /// (<see cref="SearchRegion"/>).</summary>
     internal static StairKeepOut? ForRoadStairs(WorldGenerator? world, out string parts, IReadOnlyList<Vector2>? corridor, float width, Vector2 a, Vector2 b, RoadRules rules)
@@ -987,8 +1022,9 @@ internal sealed class StairKeepOut
         if (crossing == null || world == null || !BridgeStructures.HasDeck(crossing)) return null;
         float deck = BridgeStructures.DeckHeight(crossing, world, rules);
         static int B(float v) => TerrainFingerprint.Bits(v);
-        var key = (B(crossing.FromBank.x), B(crossing.FromBank.y), B(crossing.ToBank.x), B(crossing.ToBank.y), B(crossing.Width), B(deck), crossing.RaiseAtMost, CrossIslandReads.Me);
-        return s_models.GetOrAdd(key, _ => BridgeStructures.UnderDeckOf(crossing, world, BridgeStructures.Drawn(crossing, world, rules), rules)?.Bodies);
+        var key = (B(crossing.FromBank.x), B(crossing.FromBank.y), B(crossing.ToBank.x), B(crossing.ToBank.y), B(crossing.Width), B(deck), crossing.RaiseAtMost);
+        var models = IslandMemos.For(world, rules).Models;
+        return models.TryGet(key, out StairKeepOut? known) ? known : models.Add(key, BridgeStructures.UnderDeckOf(crossing, world, BridgeStructures.Drawn(crossing, world, rules), rules)?.Bodies);
     }
 
     /// <summary><see cref="DeckModel"/> of the deck <paramref name="d"/>: its bodies, or null for none.</summary>
@@ -1005,8 +1041,6 @@ internal sealed class StairKeepOut
         return new StairKeepOut(boxes);
     }
 
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(int, int, int, int, int, int, int, int), StairKeepOut?> s_models = new();
-
     /// <summary>The bodies of <paramref name="parts"/> that reach into the region (x0, z0, x1, z1), in their order,
     /// in one set (<see cref="Parts"/>: those parts): for walks within the region it meets what <see cref="Union"/> of them meets, the
     /// same body first (a box reaching nowhere into the region meets none of them; the boxes kept keep their order, so each cell
@@ -1022,7 +1056,7 @@ internal sealed class StairKeepOut
             for (int i = 0; i < p.m_boxes.Length; i++)
             {
                 if (p.Dropped(i)) continue;
-                Box b = p.m_boxes[i];
+                Box b = p.At(i);
                 if (b.Centre.x + p.m_ex[i] <= x0 || b.Centre.x - p.m_ex[i] >= x1 || b.Centre.y + p.m_ez[i] <= z0 || b.Centre.y - p.m_ez[i] >= z1) continue;
                 boxes.Add(b);
             }
@@ -1067,12 +1101,15 @@ internal sealed class StairKeepOut
     /// met flush by design (a flush face read through a float's rounding on a diagonal heading is no verdict). A body reaching
     /// down under that walk is left out from it up only: its part under it stays a body (<see cref="Clipped"/>). Its piers and the
     /// rest of its deck, arches and parapets are still kept out. Kept by the structure's bodies, the end and the island that asked,
-    /// until that island is built (<see cref="ForgetIsland"/>).</summary>
+    /// until that island is built (<see cref="IslandMemos"/>).</summary>
     internal static StairKeepOut? Leaving(StairKeepOut? own, StructureEnds.End at)
     {
         if (own == null) return null;
         static int B(float v) => TerrainFingerprint.Bits(v);
-        return s_leaving.GetOrAdd((own, B(at.Edge.x), B(at.Edge.y), B(at.Up.x), B(at.Up.y), B(at.Height), CrossIslandReads.Me), _ =>
+        var key = (own, B(at.Edge.x), B(at.Edge.y), B(at.Up.x), B(at.Up.y), B(at.Height));
+        var leaving = IslandMemos.Mine.Leaving;
+        return leaving.TryGet(key, out StairKeepOut? known) ? known : leaving.Add(key, Left());
+        StairKeepOut? Left()
         {
             float walk = float.PositiveInfinity;
             foreach (StairClearance w in JoinWalks(at)) walk = Mathf.Min(walk, w.Centre.y - w.Half.y);
@@ -1090,7 +1127,7 @@ internal sealed class StairKeepOut
             {
                 if (own.Dropped(i)) { dropped.Add(i); continue; }
                 had++;
-                Box b = own.m_boxes[i];
+                Box b = own.At(i);
                 Vector2 v = new(-b.U.y, b.U.x);
                 float onto = Vector2.Dot(b.Centre - at.Edge, at.Up);
                 float reach = FloatBits.Abs(Vector2.Dot(b.U, at.Up)) * b.HalfU + FloatBits.Abs(Vector2.Dot(v, at.Up)) * b.HalfV;
@@ -1103,15 +1140,19 @@ internal sealed class StairKeepOut
                 kept++;
             }
             if (clipped == null) return kept == had ? own : Without(own, dropped);
-            // Some kept in part: a set of its own, every box in own's order, each clipped one in its place.
-            var boxes = new List<Box>(kept + clipped.Count);
-            for (int i = 0, c = 0; i < own.m_boxes.Length; i++)
+            // Some kept in part: own's boxes and index, each clipped one read as its part.
+            for (int i = 0; own.m_clipped != null && i < own.m_clipped.Length; i++)
             {
-                if (c < clipped.Count && clipped[c].i == i) { boxes.Add(clipped[c++].part); continue; }
-                if (dropped.BinarySearch(i) < 0) boxes.Add(own.m_boxes[i]);
+                int n = own.m_clipped[i];
+                if (dropped.BinarySearch(n) < 0) clipped.Add((n, own.m_clippedParts![i]));
             }
-            return new StairKeepOut(boxes);
-        });
+            clipped.Sort((x, y) => x.i.CompareTo(y.i));
+            var clippedAt = new int[clipped.Count];
+            var part = new Box[clipped.Count];
+            for (int i = 0; i < part.Length; i++) (clippedAt[i], part[i]) = clipped[i];
+            dropped.RemoveAll(i => Array.BinarySearch(clippedAt, i) >= 0);
+            return new StairKeepOut(own, dropped.ToArray(), clippedAt, part);
+        }
     }
 
     /// <summary><paramref name="b"/> up to <paramref name="top"/> alone (its footprint, kind and source as they are): the part of a
@@ -1126,10 +1167,8 @@ internal sealed class StairKeepOut
         if (dropped.Count >= of.m_boxes.Length) return null;
         var d = new int[dropped.Count];
         for (int i = 0; i < d.Length; i++) d[i] = dropped[i];
-        return new StairKeepOut(of, d);
+        return new StairKeepOut(of, d, of.m_clipped, of.m_clippedParts);
     }
-
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(StairKeepOut, int, int, int, int, int, int), StairKeepOut?> s_leaving = new();
 
     /// <summary>The flights' sets made this generation, by the sets they are made of (<see cref="ForFlight"/>).</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, StairKeepOut?> s_unions = new();
@@ -1138,14 +1177,15 @@ internal sealed class StairKeepOut
     private const int UnionsKept = 64;
 
     /// <summary>The bodies of the structure at <paramref name="crossing"/> as its solve builds them now (<see cref="Built"/>), kept
-    /// until the island that asked is built (<see cref="ForgetIsland"/>); null where it lays nothing.</summary>
+    /// until the island that asked is built (<see cref="IslandMemos"/>); null where it lays nothing.</summary>
     internal static StairKeepOut? OfStructure(RoadCrossing crossing, WorldGenerator world, bool whole, RoadRules rules)
     {
         if (crossing == null || world == null || !BridgeStructures.HasDeck(crossing)) return null;
         float deck = BridgeStructures.DeckHeight(crossing, world, rules);
         static int B(float v) => TerrainFingerprint.Bits(v);
-        var key = (B(crossing.FromBank.x), B(crossing.FromBank.y), B(crossing.ToBank.x), B(crossing.ToBank.y), B(crossing.Width), B(deck), crossing.RaiseAtMost, whole, CrossIslandReads.Me);
-        return s_structures.GetOrAdd(key, _ => Built(crossing, world, rules, whole));
+        var key = (B(crossing.FromBank.x), B(crossing.FromBank.y), B(crossing.ToBank.x), B(crossing.ToBank.y), B(crossing.Width), B(deck), crossing.RaiseAtMost, whole);
+        var structures = IslandMemos.For(world, rules).Structures;
+        return structures.TryGet(key, out StairKeepOut? known) ? known : structures.Add(key, Built(crossing, world, rules, whole));
     }
 
     /// <summary>The bodies of the structure at <paramref name="crossing"/> as its solve builds them now, made afresh (the audit's,
@@ -1250,7 +1290,10 @@ internal sealed class StairKeepOut
         RoadCrossings = crossings;
         try
         {
-            StairKeepOut? bodies = ForWalk(world, null, null, out _, rules);
+            // Only what stands where its walks do.
+            var walks = StructureEnds.WalkRegion(stairs.Where(s => !s.Existing).Select(s => s.Plan)
+                .Concat(crossings.Where(c => !c.Shared).SelectMany(c => new[] { c.FromEnd, c.ToEnd }).Select(e => e?.Flight?.Plan).OfType<StairPlan>()));
+            StairKeepOut? bodies = ForWalk(world, null, null, walks, out _, rules, once: true);
             foreach (RoadStairSpan span in stairs)
             {
                 if (span.Existing) continue;
@@ -1261,9 +1304,9 @@ internal sealed class StairKeepOut
                     foreach (RoadCrossing c in crossings)
                     {
                         if (c.FromRowStairs && c.FromEnd is StructureEnds.End fe && Vector2.Distance(fe.Edge, deck.Edge) <= 0.5f)
-                        { walkBodies = ForWalk(world, c, fe, out _, rules); break; }
+                        { walkBodies = ForWalk(world, c, fe, walks, out _, rules, once: true); break; }
                         if (c.ToRowStairs && c.ToEnd is StructureEnds.End te && Vector2.Distance(te.Edge, deck.Edge) <= 0.5f)
-                        { walkBodies = ForWalk(world, c, te, out _, rules); break; }
+                        { walkBodies = ForWalk(world, c, te, walks, out _, rules, once: true); break; }
                     }
                 if (walkBodies != null && walkBodies.FirstMet(span.Plan.Clearances, out at) is string met) return WalkInABody + ": " + met;
             }
@@ -1280,7 +1323,7 @@ internal sealed class StairKeepOut
                 if (c.Shared) continue;
                 foreach (StructureEnds.End? e in new[] { c.FromEnd, c.ToEnd })
                     if (e is StructureEnds.End { Flight: DeckFlight flight } end
-                        && ForWalk(world, c, end, out _, rules)?.FirstMet(flight.Plan.Clearances, out at) is string inFlight)
+                        && ForWalk(world, c, end, walks, out _, rules, once: true)?.FirstMet(flight.Plan.Clearances, out at) is string inFlight)
                         return WalkInABody + ": " + inFlight;
             }
             return null;

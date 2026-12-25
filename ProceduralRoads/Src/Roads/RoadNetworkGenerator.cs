@@ -3013,6 +3013,7 @@ public static partial class RoadNetworkGenerator
             IslandBuildsForTests?.Invoke(number + 1, background);
 #endif
             CrossIslandReads.Current = (int)number + 1;
+            IslandMemos.Begin((int)number + 1);
             RoadPitches.BeginIsland((int)number + 1, pitchShare);
             if(Finder!=null) Finder.Activity=token;
             m_islandRoads = 0;
@@ -3592,20 +3593,19 @@ public static partial class RoadNetworkGenerator
 
     /// <summary>
     /// Island <paramref name="island"/> (its worker number, CrossIslandReads) is built, on this its worker's thread: what only that
-    /// island asks again is let go of now rather than held to the generation's end. Its crossings' gates (StructureEnds.ForgetIslandGates,
-    /// the island in every key), and this worker's search, whose memos are of the island's own cells (islands are separate land):
+    /// island asks again is let go of now rather than held to the generation's end. What its searches remembered (IslandMemos.End),
+    /// and this worker's search, whose own memos are of the island's cells (islands are separate land):
     /// the worker's next island starts with a new one, as its first did (which worker builds which island varies from run to run, so
     /// nothing a search held from one island is read by the next). Its terrain-memo counters are handed to the totals first.
-    /// The bodies it made and kept (StairKeepOut.ForgetIsland: structures, deck models, leaving sets, each keyed by the island) and
-    /// its ends' priced ways (StructureEnds.ForgetIslandPriced, the island in every key). The generation tables' pooled blocks
+    /// The generation tables' pooled blocks
     /// (GenerationTables.IslandBuilt): freed to the operating system now, a running island's tables renting new ones as they need.
     /// A memory that runs tight is reclaimed for the islands waiting to start (IslandAdmission.ReclaimIfTight), except after a
     /// stop (<paramref name="reclaims"/> false): a blocking collection would only lengthen the stop.
     /// </summary>
     private static void LetGoOfIsland(int island, bool reclaims)
     {
-        StructureEnds.ForgetIslandGates(island);
-        StructureEnds.ForgetIslandPriced(island);
+        IslandMemos.End(island);
+        RoadStairRuns.LayoutsAhead.IslandBuilt(island);
         StairKeepOut.ForgetIsland(island);
         RoadStairRuns.ForgetThreadGround();
         StairLayout.ForgetThreadScratch();
@@ -3629,8 +3629,16 @@ public static partial class RoadNetworkGenerator
         // Manual searches and layout threads can end long before the staged queue drains.
         [ThreadStatic] private static List<GenerationScratch>? t_owned;
 
+#if ROADS_TESTS
+        /// <summary>Tests: the buffers made and not released.</summary>
+        internal static int Held;
+#endif
+
         protected GenerationScratch()
         {
+#if ROADS_TESTS
+            System.Threading.Interlocked.Increment(ref Held);
+#endif
             if (t_owned != null) t_owned.Add(this);
             else lock (s_kept) s_kept.Add(this);
         }
@@ -3665,6 +3673,13 @@ public static partial class RoadNetworkGenerator
             lock (s_kept) Release(s_kept);
         }
 
+        /// <summary>This worker (<see cref="ForWorker{T}"/>) has nothing to do for now: its buffers go, and are made again as its
+        /// next work asks for them.</summary>
+        internal static void ReleaseMine()
+        {
+            if (t_owned != null) Release(t_owned);
+        }
+
         private static void Release(List<GenerationScratch> buffers)
         {
             foreach (GenerationScratch scratch in buffers)
@@ -3672,6 +3687,9 @@ public static partial class RoadNetworkGenerator
                 scratch.FlushCounters();
                 scratch.Clear();
                 scratch.Released = true;
+#if ROADS_TESTS
+                System.Threading.Interlocked.Decrement(ref Held);
+#endif
             }
             buffers.Clear();
         }
@@ -4068,6 +4086,7 @@ public static partial class RoadNetworkGenerator
             return GenerateRoadCore(startCenter, startRadius, endCenter, endRadius, width, label, networkHints, joinedThrough, default, rules, fromNetwork, iterationLimit);
         t_inRoad = true;
         t_storingRoad = false;
+        RoadStairRuns.LayoutsAhead.RoadBegins();
         int rests = RoadPitches.RestsRefusals;
         bool builtRoad = false;
         if (!RoadPitches.LastResort) RoadPitches.ForgetLastResort();
@@ -4922,6 +4941,7 @@ public static partial class RoadNetworkGenerator
         // The other roads on a structure end's landing ground are raised to it with the road (StructureEnds.MeetEnds).
         CrossingGround crossingGround = written.Ground;
         crossingGround.SayMounds(GenerationWorld);
+        SolveShared(plannedCrossings, rules);
         t_storingRoad = true;
         crossingGround.RaiseOthers();
         foreach (RoadCrossing c in crossings)
@@ -9297,7 +9317,7 @@ public static partial class RoadNetworkGenerator
                 high = new Vector2(Mathf.Max(high.x, p.x + r), Mathf.Max(high.y, p.y + r));
             }
         bool any = false;
-        foreach (var (ground, _) in PlannedStructures(world, crossings, stairs, null, rules))
+        foreach (var (ground, _) in PlannedStructures(world, crossings, stairs, null, low, high, rules))
             any |= ground.Low.x <= high.x && ground.High.x >= low.x && ground.Low.y <= high.y && ground.High.y >= low.y;
         if (!any) return 0;
         // The staircase it would land on, as its final check reads it (MeetingRefusal, as GenerateRoadCore lands a road on a
@@ -9374,7 +9394,7 @@ public static partial class RoadNetworkGenerator
             high = new Vector2(Mathf.Max(high.x, p.x + r), Mathf.Max(high.y, p.y + r));
         }
         var near = new List<(PlannedGround ground, string what)>();
-        foreach (var (ground, what) in (piecesOnly ? Enumerable.Empty<(PlannedGround, string)>() : PlannedStructures(world, crossings, stairs, landsOn, rules)).Concat(LocationPieces(low, high)))
+        foreach (var (ground, what) in (piecesOnly ? Enumerable.Empty<(PlannedGround, string)>() : PlannedStructures(world, crossings, stairs, landsOn, low, high, rules)).Concat(LocationPieces(low, high)))
             if (ground.Low.x <= high.x && ground.High.x >= low.x && ground.Low.y <= high.y && ground.High.y >= low.y) near.Add((ground, what));
         if (near.Count == 0) yield break;
         // The points that may reach one of them, read by the writer as it would read them stored.
@@ -9413,8 +9433,10 @@ public static partial class RoadNetworkGenerator
     /// <summary>
     /// The ground one structure of the network stands on: the whole-metre vertices its pieces' ground is saved from
     /// (StructureGround.Measure: within StructureGround.HeldReach across and StructureGround.HeldDepth of each piece but its
-    /// debris and flair), on the finished ground as the network stood when it was first asked of (generation asks of each
-    /// before any later road on its island is stored), and the box round them. A bridge's over every piece it may be laid with
+    /// debris and flair), on the finished ground as the network stood when it was first asked of (a road that could write
+    /// there asks before it is stored, and a generated one that shares the crossing has it measured before: <see cref="SolveShared"/>; a
+    /// manual road that shares it, and a road that walks or lands on a staircase, are not asked, so where one is stored before anything
+    /// else asked, the ground is as that road left it), and the box round them. A bridge's over every piece it may be laid with
     /// (BridgeStructures.EveryPieceItMayLay: its kit is chosen only as it is first built), a staircase's over its pieces.
     /// Whether it is <see cref="Complete"/>: no vertex under its pieces not known (StructureGround.FirstOnUnknownGround, a
     /// location's ground not read yet, which Measure leaves out and under which a kit lays nothing).
@@ -9492,10 +9514,33 @@ public static partial class RoadNetworkGenerator
         return now.Complete ? s_plannedGround.GetValue(structure, _ => now) : now;
     }
 
+    private static PlannedGround GroundUnder(RoadCrossing c, WorldGenerator world, RoadRules rules) =>
+        GroundOf(c, () => new PlannedGround(BridgeStructures.EveryPieceItMayLay(c, world, rules), world, rules));
+
+    /// <summary>A bridge or viaduct laid before that a generated road with <paramref name="crossings"/> shares or rides
+    /// (RoadCrossing.SameBanks) is solved and its ground measured before that road writes anything:
+    /// <see cref="UnderAPlannedStructure"/> lets such a road write at its banks, so what a later walk or road reads of it does not
+    /// depend on which of them asked first. Kept in memory alone, not in a checkpoint: an island built on from one solves it again on
+    /// the ground as it then is. A staircase walked or landed on is none of it.</summary>
+    private static void SolveShared(IReadOnlyList<RoadCrossing> crossings, RoadRules rules)
+    {
+        if (crossings.Count == 0) return;
+        foreach (RoadCrossing laid in LaidStructures())
+        {
+            bool shared = false;
+            foreach (RoadCrossing c in crossings) shared |= RoadCrossing.SameBanks(laid, c);
+            if (!shared) continue;
+            StairKeepOut.OfStructure(laid, GenerationWorld, whole: true, rules);
+            GroundUnder(laid, GenerationWorld, rules);
+        }
+    }
+
     /// <summary>The network's structures this thread sees (CrossingsSnapshot, StairStructures.Runs: on an island worker its own
-    /// island's) with their ground, but those the road shares, rides, walks or lands on (<see cref="UnderAPlannedStructure"/>).</summary>
+    /// island's) with their ground, but those the road shares, rides, walks or lands on (<see cref="UnderAPlannedStructure"/>), and
+    /// a crossing's only where it can stand within <paramref name="low"/>-<paramref name="high"/> (BridgeStructures.BoxOf): one that
+    /// cannot is not solved.</summary>
     private static IEnumerable<(PlannedGround ground, string what)> PlannedStructures(WorldGenerator world, IReadOnlyList<RoadCrossing> crossings,
-        IReadOnlyList<RoadStairSpan> stairs, StairRun? landsOn, RoadRules rules)
+        IReadOnlyList<RoadStairSpan> stairs, StairRun? landsOn, Vector2 low, Vector2 high, RoadRules rules)
     {
         foreach (RoadCrossing c in CrossingsSnapshot())
         {
@@ -9503,7 +9548,9 @@ public static partial class RoadNetworkGenerator
             bool own = false;
             foreach (RoadCrossing mine in crossings) own |= RoadCrossing.SameBanks(c, mine);
             if (own) continue;
-            PlannedGround ground = GroundOf(c, () => new PlannedGround(BridgeStructures.EveryPieceItMayLay(c, world, rules), world, rules));
+            var (boxLow, boxHigh) = BridgeStructures.BoxOf(c);
+            if (boxLow.x > high.x || boxHigh.x < low.x || boxLow.y > high.y || boxHigh.y < low.y) continue;
+            PlannedGround ground = GroundUnder(c, world, rules);
             yield return (ground, FormattableString.Invariant($"{(IsViaduct(c, rules) ? "viaduct" : c.Kind == CrossingKind.Ford ? "ford span" : "bridge")} ({c.FromBank.x:F1}, {c.FromBank.y:F1}) -> ({c.ToBank.x:F1}, {c.ToBank.y:F1})"));
         }
         foreach (StairRun run in StairStructures.Runs)

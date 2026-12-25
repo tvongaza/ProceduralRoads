@@ -4286,8 +4286,9 @@ public static partial class RoadStairRuns
         Func<float, float, float>? ground = null, bool keptGroundFirst = false, StairKeepOut? keepOut = null, bool beyond = true,
         bool verdictOnly = false, bool straight = false)
     {
-        // Every staircase's walk, not a deck flight's alone, out of the bodies laid before it (StairKeepOut.ForWalk).
-        keepOut ??= StairKeepOut.ForRoadStairs(world, out _, rules);
+        // Every staircase's walk, not a deck flight's alone, out of the bodies laid before it (StairKeepOut.ForWalk): those where it, or
+        // the room beyond its ends, stands.
+        keepOut ??= StairKeepOut.ForLaid(plan, world, rules);
         if (verdictOnly)
         {
             if (OnTheGround(plan, world, out why, location, ground, groundRead: false) is string onGround) return onGround;

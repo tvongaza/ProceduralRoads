@@ -204,12 +204,12 @@ public partial class RoadPathfinder
     private const int DeferMark = int.MinValue + 1;
 
     /// <summary>This search's deferred river bridges (<see cref="Defer"/>), by their open-set mark.</summary>
-    private readonly List<GatedCrossing> m_deferred = new();
+    private List<GatedCrossing> m_deferred = new();
 
     /// <summary>The cells this search closed a viaduct's discounted state of (ApproachKey): the iteration it closed in, and the
     /// iteration its plain state closed in (-1: before it; int.MaxValue: not yet). A near gate cell both of whose states are closed
     /// is offered from the one a bridge found earlier would have been offered from (<see cref="PlainFirst"/>).</summary>
-    private readonly Dictionary<Vector2i, (int approach, int plain)> m_closedOrder = new(RoadGridComparer.Instance);
+    private Dictionary<Vector2i, (int approach, int plain)> m_closedOrder = new(RoadGridComparer.Instance);
 
     /// <summary>State <paramref name="key"/> closed in iteration <paramref name="iteration"/>: kept where its cell has a discounted
     /// state (<see cref="m_closedOrder"/>).</summary>
@@ -254,7 +254,7 @@ public partial class RoadPathfinder
         RoadLifecycleManager.ThrowIfCancellationRequested();
         if (x.PendingViaduct is var (stairAt, byStairHere, atStart))
         {
-            StructureEnds.CrossingGates? gates = LineGates(x.FromBank, x.ToBank);
+            StructureEnds.CrossingGates? gates = LineGates(x);
             if (gates == null) return;
             if (gates.NearMet || PinNear(x.FromBank, x.ToBank)) gates = WithPins(x.FromBank, x.ToBank, gates, null);
             if (gates.NearMet)
@@ -295,7 +295,7 @@ public partial class RoadPathfinder
     }
 
     /// <summary>This search's states landed on a far stair gate: only stair steps are taken from them.</summary>
-    private readonly HashSet<Vector2i> m_stairGates = new(RoadGridComparer.Instance);
+    private HashSet<Vector2i> m_stairGates = new(RoadGridComparer.Instance);
 
     /// <summary>Counted (log only): crossings offered from a near stair gate, states landed on a far stair gate, and
     /// stair-gate ends on the paths the searches returned (near, far).</summary>
@@ -303,27 +303,27 @@ public partial class RoadPathfinder
 
     /// <summary>The gated crossing the last successful TryGetViaduct or TryGetRiverCrossing found (null: none, or not gated).</summary>
     private GatedCrossing? m_lastGated;
-    /// <summary>A valley viaduct's gates, by its deck line, with the viaduct they are of, kept with its jump (ViaductOverTerrain) for
-    /// this pathfinder's life, worked out the first time the search asks (TryGetViaduct, once the line's own test passed), and served while the roads they read are stored as they were (<see cref="LineGates"/>).</summary>
-    private readonly Dictionary<(Vector2 a, Vector2 b), (RoadCrossing viaduct, StructureEnds.CrossingGates? gates)> m_lineGates = new();
-
-    /// <summary>The gates of the valley viaduct on the deck line from <paramref name="a"/> to <paramref name="b"/> (null: no jump of
-    /// this pathfinder's on it): as kept, while every road they read is stored as it was (StructureEnds.CrossingGates.Unchanged),
-    /// else worked out again on the network as it stands, as the build plans it (StructureEnds.PlannedAt).</summary>
-    private StructureEnds.CrossingGates? LineGates(Vector2 a, Vector2 b)
+    /// <summary>The gates of the valley viaduct <paramref name="x"/> (null: none stands on its jump), worked out the first time a
+    /// search asks (TryGetViaduct, once the line's own test passed) and kept by its deck line while every road they read is stored as it was (StructureEnds.CrossingGates.Unchanged), else worked out again on the network as it stands, as
+    /// the build plans it (StructureEnds.PlannedAt).</summary>
+    private StructureEnds.CrossingGates? LineGates(GatedCrossing x)
     {
-        if (!m_lineGates.TryGetValue((a, b), out var line)) return null;
-        if (line.gates is { Unchanged: true } kept) return kept;
-        StructureEnds.CrossingGates gates = StructureEnds.Gates(line.viaduct, m_worldGen, Rules.EarthworkLimit, Rules);
-        m_lineGates[(a, b)] = (line.viaduct, gates);
+        var line = (x.FromBank, x.ToBank);
+        if (m_lineGates.TryGetValue(line, out StructureEnds.CrossingGates? known) && known.Unchanged) return known;
+        if (!ViaductsFrom(x.FromCell).TryGet(x.Heading, out ViaductRow.Jump jump)) return null;
+        StructureEnds.CrossingGates gates = StructureEnds.Gates(jump.Viaduct, m_worldGen, Rules.EarthworkLimit, Rules);
+        m_lineGates[line] = gates;
         return gates;
     }
+
+    private Dictionary<(Vector2 a, Vector2 b), StructureEnds.CrossingGates> m_lineGates = new();
+
     /// <summary>This search's: the states landed by a gated crossing, the crossings waiting for a near gate to be expanded,
     /// a per-search memo of <see cref="GateRoadClear"/>, pooled waiting-list buckets, and per-search gate counter accumulators.</summary>
-    private readonly Dictionary<Vector2i, GateJump> m_gateJumps = new(RoadGridComparer.Instance);
-    private readonly Dictionary<Vector2i, List<(GatedCrossing crossing, StructureEnds.EndGate near)>> m_gateOffers = new(RoadGridComparer.Instance);
-    private readonly Stack<List<(GatedCrossing crossing, StructureEnds.EndGate near)>> m_gateOfferPool = new();
-    private readonly Dictionary<StructureEnds.EndGate, bool> m_gateRoadClear = new();
+    private Dictionary<Vector2i, GateJump> m_gateJumps = new(RoadGridComparer.Instance);
+    private Dictionary<Vector2i, List<(GatedCrossing crossing, StructureEnds.EndGate near)>> m_gateOffers = new(RoadGridComparer.Instance);
+    private Stack<List<(GatedCrossing crossing, StructureEnds.EndGate near)>> m_gateOfferPool = new();
+    private Dictionary<StructureEnds.EndGate, bool> m_gateRoadClear = new();
     private GateCounters m_gateCounters;
 
     private struct GateCounters

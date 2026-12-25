@@ -126,11 +126,10 @@ public static partial class StructureEnds
         var (n, f) = Natural(crossing, world, rules);
         if (!n.IsSet) return new CrossingGates(true, Array.Empty<EndGate>(), Array.Empty<EndGate>());
         int most = MostSteps(crossing, world);
-        // The island asking (CrossIslandReads.Me): the stored roads its end rule reads are those its island sees.
-        int island = CrossIslandReads.Me;
-        var key = new GateKey(crossing.FromBank, crossing.ToBank, n.Edge, n.Up, n.Height, n.Steps, f.Edge, f.Height, f.Steps, most, cap, island);
-        var known = s_gates;
-        known.Enter(0, world, rules);
+        // The island asking's (CrossIslandReads.Me): the stored roads its end rule reads are those its island sees.
+        IslandMemos memos = IslandMemos.For(world, rules);
+        var key = new GateKey(crossing.FromBank, crossing.ToBank, n.Edge, n.Up, n.Height, n.Steps, f.Edge, f.Height, f.Steps, most, cap);
+        var known = memos.Gates;
         bool again = false;
         while (true)
         {
@@ -143,7 +142,7 @@ public static partial class StructureEnds
             InFlightGate slot;
             lock (mine)
             {
-                slot = s_inFlightGates.GetOrAdd(key, mine);
+                slot = memos.InFlightGates.GetOrAdd(key, mine);
                 if (ReferenceEquals(slot, mine))
                 {
                     try
@@ -193,7 +192,7 @@ public static partial class StructureEnds
                     }
                     finally
                     {
-                        s_inFlightGates.TryRemove(key, out _);
+                        memos.InFlightGates.TryRemove(key, out _);
                     }
                 }
             }
@@ -205,7 +204,7 @@ public static partial class StructureEnds
         }
     }
 
-    private sealed class InFlightGate
+    internal sealed class InFlightGate
     {
         public readonly WorldGenerator World;
         public readonly RoadRules Rules;
@@ -213,23 +212,23 @@ public static partial class StructureEnds
         public InFlightGate(WorldGenerator world, RoadRules rules) { World = world; Rules = rules; }
     }
 
-    /// <summary>Value-type key for <see cref="s_gates"/> and <see cref="s_inFlightGates"/> avoiding 12-tuple generic comparer overhead in Mono.</summary>
-    private readonly struct GateKey : IEquatable<GateKey>
+    /// <summary>Value-type key for <see cref="IslandMemos.Gates"/> and <see cref="IslandMemos.InFlightGates"/> avoiding 12-tuple generic comparer overhead in Mono.</summary>
+    internal readonly struct GateKey : IEquatable<GateKey>
     {
         internal readonly Vector2 FromBank, ToBank, NearEdge, NearUp, FarEdge;
         internal readonly float NearHeight, FarHeight, Cap;
-        internal readonly int NearSteps, FarSteps, Most, Island;
+        internal readonly int NearSteps, FarSteps, Most;
 
         internal GateKey(Vector2 fromBank, Vector2 toBank, Vector2 nearEdge, Vector2 nearUp, float nearHeight, int nearSteps,
-            Vector2 farEdge, float farHeight, int farSteps, int most, float cap, int island)
+            Vector2 farEdge, float farHeight, int farSteps, int most, float cap)
         {
             FromBank = fromBank; ToBank = toBank; NearEdge = nearEdge; NearUp = nearUp; FarEdge = farEdge;
             NearHeight = nearHeight; FarHeight = farHeight; Cap = cap;
-            NearSteps = nearSteps; FarSteps = farSteps; Most = most; Island = island;
+            NearSteps = nearSteps; FarSteps = farSteps; Most = most;
         }
 
         public bool Equals(GateKey o) =>
-            Island == o.Island && Most == o.Most && NearSteps == o.NearSteps && FarSteps == o.FarSteps
+            Most == o.Most && NearSteps == o.NearSteps && FarSteps == o.FarSteps
             && FromBank == o.FromBank && ToBank == o.ToBank
             && NearEdge == o.NearEdge && NearUp == o.NearUp && FarEdge == o.FarEdge
             && NearHeight.Equals(o.NearHeight) && FarHeight.Equals(o.FarHeight) && Cap.Equals(o.Cap);
@@ -240,8 +239,7 @@ public static partial class StructureEnds
         {
             unchecked
             {
-                int h = Island;
-                h = h * 397 ^ FromBank.GetHashCode();
+                int h = FromBank.GetHashCode();
                 h = h * 397 ^ ToBank.GetHashCode();
                 h = h * 397 ^ NearEdge.GetHashCode();
                 h = h * 397 ^ NearUp.GetHashCode();
@@ -257,10 +255,6 @@ public static partial class StructureEnds
         }
     }
 
-    /// <summary>Single-flight slots for crossings whose gates are currently being computed, preventing parallel pricing workers from
-    /// duplicating the same gate computation for the same key.</summary>
-    private static readonly ConcurrentDictionary<GateKey, InFlightGate> s_inFlightGates = new();
-
 #if ROADS_TESTS
     /// <summary>The test build only: a crossing's far gates asked at once, read out of the far bank as the build reads them:
     /// the reference the lazy far gates are held to.</summary>
@@ -270,12 +264,6 @@ public static partial class StructureEnds
         return EndGates(crossing, f, crossing.ToBank, crossing.FromBank, RoadNetworkGenerator.GroundBeforeRoads(world), cap, MostSteps(crossing, world), world, rules, false);
     }
 #endif
-
-    /// <summary>Gates already worked out, by world and crossing (its banks and its two ends as the bank takes them, the most steps,
-    /// the cap and the island asking, whose roads alone the end rule reads, CrossIslandReads: everything <see cref="Gates"/> reads but the ground and the stored roads), for the generation, each served while
-    /// the stored roads it read are as they were (<see cref="CrossingGates.Unchanged"/>): the build finds its planned ends from
-    /// the same answer the search bought them on, on the same network. Not kept where the generation spends no memory for speed.</summary>
-    private static readonly GenerationCache<GateKey, CrossingGates> s_gates = new("gates", 0, CacheEviction.None, 1000);
 
     private static RoadCrossing SnapshotForGates(RoadCrossing c) => new()
     {
@@ -610,19 +598,7 @@ public static partial class StructureEnds
     /// so the search can tell a gated crossing from a road one before it pays for the gates (RoadPathfinder's deferred bridges).</summary>
     internal static bool IsRoad(RoadCrossing crossing, WorldGenerator world, RoadRules rules) => !Natural(crossing, world, rules).near.IsSet;
 
-    internal static void ForgetGates()
-    {
-        s_gates.Clear();
-        ForgetPinnedGates();
-    }
-
-    /// <summary>Island <paramref name="island"/> (CrossIslandReads.Me) is built: its gates are asked by no one again (the island is in
-    /// every key, and no thread runs as it any more), so they are let go of rather than held to the generation's end.</summary>
-    internal static void ForgetIslandGates(int island)
-    {
-        s_gates.Forget(k => k.Island == island);
-        ForgetIslandPinnedGates(island);
-    }
+    internal static void ForgetGates() => IslandMemos.ForgetAllGates();
 
     /// <summary>The search's end gates: crossings asked, crossings with no gate at an end, gates worked out at near and far ends;
     /// the time, summed over threads (stopwatch ticks; log only).</summary>

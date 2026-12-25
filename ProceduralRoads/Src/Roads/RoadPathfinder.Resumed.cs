@@ -454,8 +454,8 @@ public partial class RoadPathfinder
         if (e.Stair > 0)
         {
             int d = e.Stair - 1, how = (int)e.X;
-            var (landing, _, a, b) = m_viaducts[e.At].Found[d]!.Value;
-            x = new GatedCrossing(a, b, e.Cost, e.At, landing, d, e.Flag, e.From, (how & 1) != 0, (how & 2) != 0);
+            m_viaducts[e.At].TryGet(d, out ViaductRow.Jump found);
+            x = new GatedCrossing(found.From, found.To, e.Cost, e.At, found.Landing, d, e.Flag, e.From, (how & 1) != 0, (how & 2) != 0);
         }
         else
         {
